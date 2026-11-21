@@ -249,6 +249,33 @@ Take the **three biggest Behavioral World v2 winners** straight onto real histor
 3. **Crypto Vol-Capped Spot Trend — PASSED ALTERNATE-HISTORY CRASH TORTURE TEST:**
    - Across 40 alternate 3-year crypto timelines with harsh panic slippage: beat Spot BTC on risk-adjusted Sharpe (**1.08 vs 1.00**), higher profitable-timeline rate (**85% vs 80%**), and slashed crash depth nearly in half (median MaxDD **−31.5% vs −53.3%**; worst-10% crash **−52.4% vs −78.1%**).
 
+---
+
+## Entry #006 — Milestone #1: All-Weather Core Stability Audit, VIX-Guarded Pension Blend & Indian NSE Cross-Market Proof (2026-11-21)
+- **Commit:** `feat(all-weather): add Survivor #1 stability audit, VIX-guarded pension blend, and Indian NSE spot ETF validation`
+- **Goal / Hypothesis:** Before trusting Survivor #1 (Canary Crash-Shield + Read-Only VIX Airbag) or blending it with the Month-End Pension Rebalancer, verify three things strictly out-of-sample and fee-adjusted: (1) zero magic-number overfitting across a wide parameter/offset/canary grid; (2) whether an options-panic veto fixes the Pension sleeve's 2020 drawdown and improves risk-adjusted returns under realistic friction; and (3) whether the exact same Crash-Shield architecture generalizes cleanly to a completely fresh 3rd real market — Indian NSE Spot ETFs (`.NS`) under realistic Indian equity delivery + STT costs (20 bps & 35 bps stress).
+- **Literature & Method Status:**
+  - Extends Keller & Keuning (2023) HAA (`DEEP-DIVED`), Harvey, Mazzoleni & Melone (NBER w33554, 2025, `DEEP-DIVED`), and our 2019–2026 Reality Engine (`Entry #005`) to a cross-continent validation universe on NSE India.
+- **What Changed:**
+  - Added `src/mfsm_sim/all_weather_core.py`: generalized parameter/offset/canary stability auditor, VIX-guarded Month-End Pension rebalancer + hybrid realistic-friction blend evaluator (Core on `next_open` + Pension on `MOC`), transparent Yahoo NSE split-glitch island sanitizer, strictly timezone-lagged US TIP + India VIX + USD/INR macro radar, and Indian NSE Cash-Shield validator.
+  - Added `scripts/run_milestone1_all_weather_india.py` and `tests/test_milestone1_all_weather.py` (4 new tests; all **492 tests passing**).
+- **Honest Measured Results (`data/derived/milestone1_all_weather_india/result.json`):**
+  1. **Survivor #1 Parameter-Stability Plateau (36 Cadence/Slots/Airbag combos + 10 Start-Day Offsets + 5 Canary Swaps, 10 bps):**
+     - **36/36 (100%) beat SPY Sharpe** both Full (`2016–2026`, median `1.08`, min `0.88` vs SPY `0.83`) and OOS (`2022–2026`, median `1.00`, min `0.73` vs SPY `0.65`).
+     - **36/36 (100%) cut SPY Full MaxDD by >30%** (median `−17.5%`, worst `−21.4%` vs SPY `−33.7%`); median Full CAGR `+14.4%`, median OOS CAGR `+12.7%`.
+     - Every calendar start-day offset (1-day & 5-day staggered) and every bond canary swap (`TIP`, `BND`, `IEF`, Dual) beat SPY Sharpe and held MaxDD near `−17.8%` (`Dual TIP+BND` also achieved **0 negative years in 11 years**).
+  2. **VIX-Guarded Pension Blend (Honest Execution & Fee Verdict):**
+     - Daily correlation between Core and Pension is near zero (`0.092` full, `0.067` OOS, `0.035` vs SPY on worst 5% crash days).
+     - **Honest Failure of VIX Equity Veto in 2020:** Blocking equity buys in extreme VIX skipped the late-March 2020 pension rebound, worsening 2020 from `−10.8%` to `−14.3%` (vetoing both stocks & bonds modestly trimmed it to `−10.4%`).
+     - **Conditional Verdict:** At low 10 bps MOC costs, a `70% Core / 30% Pension` blend lifted OOS Sharpe from `1.02 → 1.21` and cut OOS MaxDD from `−14.7% → −10.3%` (`2022: +3.2%`). Under harsh 25 bps stress or panic slippage (`2020–2026`), Pension's `~25–29x/yr` turnover crushed standalone return to `+1.5%/yr` (`−20.6%` DD, Sharpe `0.30`), whereas Core alone survived at `+13.2%/yr` (`−19.7%` DD, Sharpe `0.91`). Use Pension only as a minor (`15–20%`) sleeve if cheap MOC execution is available.
+  3. **Fresh 3rd Real Market — Indian NSE Spot ETFs (2016–Nov 2026, 20 bps Delivery+STT & 35 bps Stress):**
+     - **Data & Execution Traps Caught:** Repaired 5 exact 2-day Yahoo 10×/100× split-glitch islands (`NIFTYBEES`, `BANKBEES`, `PSUBNKBEES`, `GOLDBEES` Dec 19–20, 2019; `MON100` Jun 17–18, 2021). Caught thin 9:15 AM IST opening freak-trades (`±15–20%` off iNAV) — Indian NSE ETFs must use intraday iNAV limit orders, never 9:15 AM market-on-open orders. Also caught that parking 100% defensive cash in `GOLDBEES.NS` exposed the shield to Gold's `−30.2%` drop into Nov 2026; locking the defensive bunker strictly to `LIQUIDBEES.NS` fixed it.
+     - **Pure Domestic NSE Trend + Liquid Cash Bunker (`20 bps`):** Full `+14.0%/yr`, MaxDD `−22.9%` (vs Nifty 50 `+13.4%`, `−36.3%` DD), Sharpe `0.95` (vs `0.92`), Calmar `0.61` (vs `0.37`); **OOS (2022–26): `+22.7%/yr`** (vs Nifty `+10.0%`), Sharpe **`1.34`** (vs `0.82`), `2022: +26.0%`, `2026: 0.0%`. Survives `35 bps` stress (`+21.7%/yr` OOS, Sharpe `1.29`, turnover `5.6x/yr`) and harsh panic slippage (`+13.3%/yr` full, `−24.0%` DD).
+     - **12-Combo Indian Stability Grid:** **100% (12/12) beat Nifty Sharpe OOS** (median OOS CAGR `+22.5%`, min `+16.3%`), median Full MaxDD `−24.7%` (vs Nifty `−36.3%`).
+     - **Lagged Global Bond Canary (`us_date < india_date`, zero TZ lookahead):** Kept Indian portfolios strongly positive in 2026 (`+4.3%` domestic, `+7.3%` with `MON100.NS`, cutting 11-year MaxDD to `−20.4%`) at the trade-off of higher cash weight (`~30–38%`, full CAGR `+10.9%` / `+11.9%`).
+- **Next Step / Revert Note:** Self-contained, revertible commit. Next: Milestone #2 — Low-Turnover Spot Crypto Cycle Harvester + Parabolic Euphoria Profit-Taker + Copula Pair-Rotator with Macro Cash Valve on real crypto & stock twins.
+
+
 
 
 
