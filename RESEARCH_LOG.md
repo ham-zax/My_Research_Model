@@ -129,3 +129,54 @@ Before trusting Survivors #1 and #2 with a single dollar of real money:
 2. **Test cross-market generality on a completely fresh 3rd arena: Indian Spot Equities (NIFTY / NSE ETFs & stocks via Yahoo `.NS`)** with realistic Indian delivery costs (STT + brokerage).
 3. **Check live current holdings** as of Nov 2026 and build a simple, zero-code daily signal sheet so you can paper-track it in real time.
 
+---
+
+## Entry #003 — Structural Plumbing Alpha Lab: Pension Calendars, VIX/Funding Radars & Two-Tribes Clock (2026-11-21)
+- **Commit:** `feat(structural-alpha): build and test pension calendar, VIX/funding radars, and two-tribes clock on 2016-2026 real data`
+- **Pivot & Motivation:** Moved beyond chart patterns to test **forced market plumbing**—mechanical flows, read-only derivatives weather radars, and timezone/session investor splits—strictly on real 2016–Nov 2026 spot data with realistic fees and zero shorting/derivatives traded.
+
+### Papers & Structural Sources Audited
+
+| # | Source (Verified Citation) | Mechanism Tested | Deep-Dive Status |
+|---|---|---|---|
+| 14 | **Campbell R. Harvey, Michele Mazzoleni & Alessandro Melone (2025)** — *The Unintended Consequences of Rebalancing*, NBER WP w33554 ([PDF](https://www.nber.org/system/files/working_papers/w33554/w33554.pdf)) | $5T+ in 60/40 pensions mechanically sell winners & buy losers in the final days of month/quarter (`0.60 × 0.40 × spread`), leaking ~$16B/yr. | **DEEP-DIVED (exact 60/40 drift formula & calendar signal spec)** |
+| 15 | **Lou, Polk & Skouras (JFE)** — *A Tug of War: Overnight Versus Intraday Expected Returns* | Exact split $(1+r_t) = (1+r_{\text{overnight}})(1+r_{\text{intraday}})$ separating retail/news opening flows from institutional daytime rebalancing; extended to 3-continent 4h spot crypto sessions (Asia/EU/US). | **DEEP-DIVED (exact multiplicative decomposition & clientele mechanics)** |
+| 16 | **Ackerer, Hugonnier & Jermann / He et al. (updated Sep 17, 2026)** — *Fundamentals of Perpetual Futures*, `arXiv:2212.06888v7` ([HTML](https://arxiv.org/html/2212.06888v7)) | Public perpetual funding rate as a read-only measure of leveraged crowding & state-dependent price impact (tested as a spot-only euphoria trim + capitulation radar). | **ABSTRACT / SEC 1–5** |
+| 17 | **0DTE Options / VIX Term-Structure Hedging Literature (2025–2026)** | Public `VIX / VIX3M` term-structure ratio as a read-only dealer-stress airbag (`> 1.02` backwardation = "Nitroglycerin Mode"). | **SUMMARY / STANDARD QUANT SPEC** |
+
+### What Changed
+- Added `src/mfsm_sim/structural_data.py`: Free local-cached loaders for extended ETFs (`+TLT`, `+BIL` true T-Bills), read-only `^VIX` & `^VIX3M`, read-only Binance 8h perpetual funding history across 8 coins, and 4h Binance spot candles compressed into daily Asia (`00–08 UTC`), Europe (`08–16 UTC`), and US (`16–24 UTC`) sessions with exact taker-buy flow.
+- Added `src/mfsm_sim/structural_alpha.py`: Exact dividend/split-clean Overnight/Daytime decomposition, VIX Term-Structure Shield, Upgraded Canary Crash-Shield (`BIL` T-Bills + VIX Airbag + Overnight Rank variant), Month-End & Quarter-End Pension Rebalance Harvester, Crypto Funding-Radar Spot Trend, and 3-Continent Session Clock Analyzer.
+- Added `scripts/run_structural_alpha_lab.py` and `tests/test_structural_alpha.py` (all **477 tests** passing).
+
+### Honest Measured Results on REAL Markets (2016 – Nov 20, 2026)
+
+#### 1. Upgraded Survivor #1 (`HAA` + True T-Bills `BIL` + VIX Crash-Spike Airbag) — **MASSIVE SURVIVOR**
+- **11-Year Full Record (2016–Nov 2026, 10 bps fees):**
+  - `HAA + True T-Bills (BIL)`: **+15.9%/yr**, MaxDD −25.0%, Sharpe **1.07**, **zero negative calendar years (2016–2026!)**, `+0.2%` in 2022 crash, `+23.6%` in 2026.
+  - **2.5x Fee Torture Test (25 bps):** Still **+14.2%/yr** full (**+13.1%/yr** OOS 2022–26), `−0.8%` in 2022, `+22.2%` in 2026. Confirmed NOT fee-fragile!
+  - **`HAA + BIL + Read-Only VIX Airbag`:** Slashed 11-year worst crash (COVID 2020) from **−25.0% down to −17.8%** (nearly half of SPY's −33.7%), **+14.9%/yr**, Sharpe **1.10**, Calmar **0.84**, **zero negative years across all 11 years** (`2020: +27.9%`, `2022: +0.2%`, `2025: +18.9%`, `2026: +23.2%`).
+
+#### 2. Forced Mechanical Giant: Month-End Pension Rebalancing (`SPY`/`TLT`/`BIL`, 4 days/month) — **NEW SURVIVOR #3**
+- **Untouched OOS (2022–Nov 2026, 10 bps fees):** **+7.0%/yr**, MaxDD **−3.9%**, **Sharpe 1.48**, **Calmar 1.81**, sitting **90.2% in T-Bills**!
+- Calendar years: `2022: +10.1%`, `2023: +6.2%`, `2024: +9.2%`, `2025: +8.3%`, `2026: +0.4%`.
+- **Honest Caveat:** Took a `−10.8%` hit in 2020 (COVID crash overran month-end flows) and has high turnover (`24.7/yr`). Candidate to pair with a VIX panic veto and blend with Survivor #1 because it is uncorrelated (90% cash!). Quarter-end-only (`s3b`) was too sparse (`+0.8%` OOS) — ruled out.
+
+#### 3. Two-Tribes Clock Anatomy — **SHOCKING EMPIRICAL FINDING (WITH FEE CAVEAT)**
+- **US ETFs (2016–Nov 2026):**
+  - `IWM`: Overnight **`+366.8%`** vs Daytime **`−42.4%`**
+  - `GLD`: Overnight **`+302.3%`** vs Daytime **`−17.9%`**
+  - `TLT`: Overnight **`−26.4%`** vs Daytime **`+23.2%`** *(exact mirror opposite!)*
+- **Binance Spot Crypto 3-Continent Split (2022–Nov 2026):**
+  - `ETHUSDT` (HODL −56.9%): **US `+31.6%`** (`+46.4%` in 2024–26) vs Europe **`−55.6%`**
+  - `SOLUSDT` (HODL −61.5%): **Asia `+330.9%`** (`+98.8%` in 2024–26) vs US **`−76.8%`** & Europe **`−61.4%`**
+  - `BNBUSDT` (HODL +2.6%): **Asia `+77.1%` & US `+54.3%`** (`+163.8%` in 2024–26) vs Europe **`−71.0%`**
+  - `BTCUSDT` (HODL +23.5%): **Europe `+39.1%` & US `+22.0%`** vs Asia **`−24.7%`**
+- **Honest Fee Reality:** Trading in/out daily across 8h sessions would be eaten alive by taker fees unless executed via maker/zero-fee venues or used as a slower multi-day accumulation filter (`US-AccumSpot` on BNB made `+81.8%` OOS, BTC `+24.2%`, while SOL failed `−41.1%` because SOL is Asia-driven, not US-driven!).
+
+#### 4. Honest Rule-Outs & Flaws Exposed
+- **Ruled Out:** Standalone VIX radar on SPY/QQQ (`−22.6%` / `−34.7%` in 2022 slow grind). VIX is a crash-spike airbag, NOT a standalone bear-market shield.
+- **Ruled Out:** Simple overnight-only ranking inside HAA (`+12.1%` vs `+15.9%`).
+- **Exposed Flaw in Crypto Trend Engine:** Rebalancing every 5 days (`20x/yr` turnover) degrades heavily at `35 bps` stress fees (`+12.0% → +7.6%` OOS; `+5.4% → +1.3%` full), and naive funding-rate euphoria trimming barely added `+0.3%/yr`. Crypto needs **much lower turnover (weekly/biweekly + hysteresis buffer)** and a **macro BTC/ETH canary + true cycle/euphoria exit** in Session 2.
+
+

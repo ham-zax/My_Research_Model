@@ -1,65 +1,98 @@
 # Dynamic Session Handoff — Wealth-Creation Research Lab
 
-*Last updated: 2026-11-21 (Dynamic — update before closing the current chat so the next fresh session starts with zero context bloat.)*
+*Last updated: 2026-11-21 (Ready for Fresh Chat — zero context bloat)*
+
+> **To start the fresh chat cleanly, paste this single line:**
+> *"Read `AGENTS.md`, `SESSION_HANDOFF.md`, and `RESEARCH_LOG.md` in `/home/hamza/repo/My_Research_Model` on WSL, remember our plain-English communication style, and let's build Milestone #1 from our Session 2 Action Plan."*
 
 ---
 
-## 1. How to Communicate With Hamza (CRITICAL)
-- **Plain English, sharp colleague / blog style:** Explain every strategy, research paper, math insight, and test result so it is crystal clear **without needing to know a single line of code**.
-- **Zero raw code jargon or internal codenames** unless he explicitly asks: never drop `S2`, `S4`, `MFSM-RE-1`, `P1b`, function names, or file-line dumps into explanations. Talk in real-world trading terms: *cash, dips, euphoria exits, pair rotation, worst crash, yearly growth, crowd traps, fake volume*.
-- **Honest candor + grounded empathy:** Hamza is an exceptional problem solver currently navigating a tough financial/employment period and a crashing market. The goal is genuine **wealth creation with maximum edge and minimum risk**—never hype fake backtests, never hide failures, and always keep real-market truth separate from simulator results.
-- **Tactical discipline:** Don't build seven things blindly at once. Rule out weak ideas fast, keep only survivors, and isolate one clear upgrade per milestone.
+## 1. How to Communicate With Hamza (READ FIRST — NON-NEGOTIABLE)
+- **Plain English, sharp colleague / blog style:** Explain every strategy, research paper, edge, and test result so it is 100% intuitive **without needing to know a single line of code**.
+- **Zero raw code jargon or internal codenames** unless he explicitly asks: never drop `S2`, `S4`, `P1b`, `s2b_haa`, function names, or line dumps into prose. Speak in real trading language: *T-bills, crash-shield, pension month-end rush, VIX airbag, Asia vs. US hours, worst crash, yearly growth, fees*.
+- **Think originally — DO NOT PARROT:** Hamza explicitly pushed back when we merely echoed his brainstorm back with citations. Bring **genuinely novel, unconventional structural edges** (forced market plumbing, institutional calendars, read-only derivatives weather radars, cross-market spillovers, asymmetric risk engineering) that everyday traders miss.
+- **Honest candor + grounded empathy:** Hamza is an exceptional problem solver navigating unemployment and a rough crashing market, aiming for **genuine long-term wealth creation with minimum risk**. Never hype fragile backtests, never hide rule-outs or fee erosion, and never encourage risking survival money on untested live code.
+- **Tactical discipline:** Don't build seven messy things at once. Rule out weak ideas fast, keep only fee-proof survivors, and isolate one clear upgrade per commit.
 
 ---
 
-## 2. How to Access the System & Run Everything
-- **Host:** `wsl_webharness` (`personal`, default cwd `/home/hamza`, ~7 GB shared RAM — run **one heavy job at a time**).
+## 2. How to Access the System, Repos, Papers & Live Free Data
+- **Host:** `wsl_webharness` (`personal`, cwd `/home/hamza`, ~7 GB shared RAM — run **one heavy job at a time**).
 - **Main Repository:** `/home/hamza/repo/My_Research_Model` (branch `main`).
-- **Companion Reference Repo (Read-Only Reference):** `/home/hamza/repo/qap` (**Quantitative Anchored Pairs** — Hamza's own long-only spot crypto inventory-rebalancing & pair-rotation system built around two-coin coupling + shared anchor dynamics; use its core intuition as inspiration and push beyond it).
-- **Tool Routing:** Route writes, edits, git commands, and shell execution through `local_fallback_dispatch` (`server="dev"`). Use `dev_read`, `dev_list_directory`, `dev_search` for read-only inspection.
-- **Python Environment:** Always use `uv` (never bare `pip install`):
+- **Companion Reference Repo (Read-Only):** `/home/hamza/repo/qap` (**Quantitative Anchored Pairs** — Hamza's own long-only spot crypto inventory-rebalancing & pair-rotation system; great inspiration for upgrading Copula pair rotation + cash valve).
+- **Tool Routing:** Use `local_fallback_dispatch` (`server="dev"`) for writes, edits, git, and shell runs; use `dev_read` / `dev_list_directory` / `dev_search` for read-only inspection.
+- **Python Environment (Always `uv`, never bare `pip`):**
   - Full test suite: `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval --extra test pytest -q`
-  - Real-market lab (US ETFs + Binance Spot Crypto): `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval python scripts/run_real_spot_lab.py --arena both`
-  - Synthetic spot lab: `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval python scripts/run_spot_experiment.py --preset mfsm_default --ablation`
-- **Mandatory Repo Rules (`AGENTS.md` + `RESEARCH_LOG.md`):**
-  - This is an **actively evolving lab**—no legacy lock-in. Upgrade, refactor, or replace old simulator code freely whenever a stronger hypothesis demands it.
-  - Log every meaningful experiment, pivot, and paper in `RESEARCH_LOG.md` with exact citations, why we chose it, and honest Deep-Dive Status (`DEEP-DIVED` vs `ABSTRACT / PARTIAL`).
-  - Commit cleanly and atomically (`feat(...):`, `exp(...):`) after tests pass so every milestone can be reverted cleanly. Never commit `data/` dumps.
+  - Real ETF & Crypto baseline lab: `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval python scripts/run_real_spot_lab.py --arena both`
+  - Structural Plumbing Alpha lab: `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval python scripts/run_structural_alpha_lab.py`
+- **How to Research Papers & Websites:**
+  - Use `google:search` (and/or local `open-websearch`) to find and verify 2024–2026 papers on arXiv, NBER, SSRN, BIS, HBS, MDPI. **Always verify actual equations and out-of-sample caveats** before trusting an abstract, and log honest Deep-Dive Status (`DEEP-DIVED` vs `ABSTRACT / PARTIAL`) in `RESEARCH_LOG.md`.
+- **Working FREE Real-Market Data Feeds (Zero API Keys, Cached in `data/real_spot/`):**
+  - **Yahoo Finance Chart API** (`src/mfsm_sim/real_data.py` & `structural_data.py`): US ETFs, US stocks, Indian NSE stocks (`.NS`), `TLT`, `BIL`, `^VIX`, `^VIX3M` (12 years daily total-return adjusted). *(Do NOT use `stooq.com` — blocked by HTML bot wall on WSL.)*
+  - **Binance Public Spot API** (`api.binance.com/api/v3/klines`): Daily & 4-hour spot OHLCV + exact spot `taker_buy_volume` (multi-year history).
+  - **Binance Public Futures Funding API** (`fapi.binance.com/fapi/v1/fundingRate`): Multi-year 8-hour perpetual funding history used strictly as a **read-only crowding weather radar**.
+  - **Polymarket Public API** (not wired yet): Free public prediction-market odds history for future Truth-Market Divergence testing.
+- **Mandatory Repo Discipline (`AGENTS.md` + `RESEARCH_LOG.md`):**
+  - Actively evolving lab — **no legacy lock-in**. Upgrade/replace old simulator code freely.
+  - Spot-only execution default (long-only cash, no derivatives traded, no shorting), unless Hamza explicitly opens a new research lane; read-only derivatives/liquidity data is explicitly encouraged.
+  - Append every experiment + paper deep-dive to `RESEARCH_LOG.md` and commit cleanly/atomically once tests pass. Never commit `data/`.
 
 ---
 
-## 3. How to Access Websites, Research Papers & Real Market Data
-- **Web & Academic Paper Search:** Use native `google:search` (and/or local `open-websearch` on WSL) to discover and verify 2024–2026 papers on arXiv (`q-fin.*`, `cs.LG`), SSRN, BIS, HBS, MDPI, Springer. **Always verify actual equations and out-of-sample caveats** before trusting an abstract—mark gaps explicitly in `RESEARCH_LOG.md`.
-- **Free Real-Market Spot Data (Already Working, Zero API Keys):**
-  - **US ETFs / Stocks / Indian NSE Stocks (`.NS`):** Yahoo Finance chart API (`https://query1.finance.yahoo.com/v8/finance/chart/{SYMBOL}?range=12y&interval=1d`) via `src/mfsm_sim/real_data.py` (cached under `data/real_spot/yahoo_etfs/`). Use `adjclose` so dividends/splits are included accurately.
-  - **Binance Spot Crypto (Daily / Hourly / 4H + Exact Spot Taker-Buy Volume):** Public endpoint `https://api.binance.com/api/v3/klines?symbol={SYM}&interval=1d&limit=1000` via `src/mfsm_sim/real_data.py` (cached under `data/real_spot/binance_spot_daily/`). Gives exact buyer-initiated vs. seller-initiated spot volume!
-  - *(Note: `stooq.com` returned an HTML bot challenge on WSL—use Yahoo Finance and Binance public endpoints instead.)*
+## 3. Complete Map of Findings So Far (Sessions 1 — Entries #000 to #003)
+
+### Clean Git Save Points (Any Milestone Revertible in 1 Command)
+- `4ba3495` — Legacy baseline snapshot (pre-pivot).
+- `528df7e` — Extensible spot-only synthetic lab + `AGENTS.md` + `RESEARCH_LOG.md` Entry #001 (5 synthetic 2024–2026 paper modules).
+- `6350eee` — Real-Market Spot Lab (`real_data.py`, `real_backtest.py`, `real_strategies.py`) + Entry #002.
+- `84b9468` — Initial `SESSION_HANDOFF.md`.
+- *(Current commit)* — Structural Plumbing Alpha Lab (`structural_data.py`, `structural_alpha.py`, `run_structural_alpha_lab.py`) + Entry #003 + Updated Handoff Plan. **All 477 tests passing.**
+
+### Part A — Previous 5 Core Findings (Real 2016–Nov 2026 Markets)
+1. **Canary Crash-Shield Momentum (Survivor #1 — Upgraded to Monster Status):**
+   Using true T-Bills (`BIL`) + 5-day staggered execution + Read-Only `VIX/VIX3M` Crash-Spike Airbag:
+   - **11-year record (2016–Nov 2026, 10 bps fees):** **+14.9%/yr** (beats S&P 500 +14.1%), **worst crash cut nearly in half from −33.7% to −17.8%**, Sharpe **1.10**, Calmar **0.84**, and **ZERO negative calendar years in 11 straight years** (`2018: +11.1%`, `2020: +27.9%`, `2022: +0.2%`, `2025: +18.9%`, `2026: +23.2%`).
+   - **Fee Torture Test Passed:** Even at 2.5x fees (`25 bps`), pure `HAA + BIL` still makes **+14.2%/yr** full and **+13.1%/yr** OOS (`2022: −0.8%`, `2026: +22.2%`).
+2. **Vol-Capped Spot Crypto Trend + Cash Shield (Survivor #2 — Survived 2025–2026 Crash, Needs Lower Turnover):**
+   - Unseen OOS (`2024–Nov 2026`): **+12.0% to +13.7%/yr**, MaxDD **−25% to −26.5%** (vs BTC −53% and Top-8 −69%), **+16.2% in 2025**, only **−7.3% to −10.6% in 2026 crash** while sitting 65% in cash.
+   - **Exposed Flaw to Fix:** High turnover (`20x/yr`) gets hurt badly under 35 bps stress fees (`+12.0% → +7.6%` OOS; `+5.4% → +1.3%` full) and took a −35% hit in 2022. Needs slower rebalance + hysteresis band + BTC macro canary.
+3. **Standalone Daily Panic Dip-Buying — RULED OUT:**
+   - Looked awesome in the virtual simulator, **failed in real markets**: US ETFs `+0.8%/yr` (`−36%` crash); Spot Crypto `−10.1%/yr` (`−37%` in 2026). Our Conformal Cash Bouncer saved capital only by sitting 95–99% in cash.
+4. **Weekly ETF Switching & Standalone Volatility-Managed Equities — RULED OUT:**
+   - Weekly GTAA churn halved ETF returns (`+5.2%` OOS). Oct 2026 pre-registered replication proved pure vol-managed equity factors collapsed post-2016 after fees.
+5. **Standalone VIX Radar & Overnight-Only HAA Ranking — RULED OUT:**
+   - Standalone VIX radar on SPY/QQQ bled `−22.6% / −34.7%` in 2022's slow grind (VIX is a *crash-spike airbag*, not a bear-market trend filter). Overnight-only ranking inside HAA dropped return from `+15.9%` to `+12.1%`.
+
+### Part B — The 6 Unconventional Structural-Plumbing Frontiers (Status & Today's Breakthroughs)
+1. **Forced Mechanical Giants — Month-End Pension Calendar (`Harvey et al. NBER w33554, 2025`) — TESTED & NEW SURVIVOR #3!**
+   - **Real OOS (2022–Nov 2026, 10 bps fees):** **+7.0%/yr**, MaxDD **−3.9%**, **Sharpe 1.48**, **Calmar 1.81**, **+10.1% in the 2022 bear market crash**, sitting **90% in T-Bills**!
+   - *Next fix:* Plug its 2020 COVID bleed (`−10.8%`) with a VIX panic veto, and test **Single-Stock Leveraged ETF Closing-Flow Spillovers** (Aug 2026 paper).
+2. **Invisible Physics Switch (Read-Only Derivatives Weather Radar) — PARTIALLY TESTED (1 WIN, 1 REDO):**
+   - **WIN:** Read-only `VIX/VIX3M` airbag inside HAA slashed worst 11-year drawdown from **−25.0% → −17.8%** with zero negative years.
+   - **NEEDS REDO:** First simple Binance Funding-Rate euphoria trim barely moved crypto returns (`+12.3%` vs `+12.0%`). Need to test **extreme funding + open-interest + parabolic extension** as an actual *cycle top profit-taker* (like BTC 57k → 126k → 60k).
+3. **Two-Tribes Clock Anatomy (Overnight vs. Daytime + Crypto 3-Continent Clock) — SHOCKING REAL DISCOVERY:**
+   - **US ETFs (2016–26):** `IWM` Overnight **+366.8%** vs Daytime **−42.4%**; `GLD` Overnight **+302.3%** vs Daytime **−17.9%**; `TLT` exact mirror opposite (**−26.4%** Overnight vs **+23.2%** Daytime).
+   - **Crypto 4h Sessions (2022–26):** `ETH` HODL `−56.9%` yet **US hours `+31.6%`** (`+46.4%` OOS) vs Europe `−55.6%`; `SOL` HODL `−61.5%` yet **Asia hours `+330.9%`** vs US `−76.8%`; `BNB` **Asia `+77%` + US `+54%`** (`+164%` OOS) vs Europe `−71%`; `BTC` **Europe `+39%` + US `+22%`** vs Asia `−25%`.
+   - *Key constraint:* Daily in/out session churn gets eaten by taker fees — must harness via **coin-specific dominant-continent accumulation filters** or zero/low-fee execution.
+4. **Phantom Supply Cliff (Token Unlock Panic vs. On-Chain Inflows + Corporate Buyback Blackouts) — QUEUED FOR SESSION 2.**
+5. **Quiet Cousin Supply-Chain Lead-Lag Spillovers (`JFQA Nov 2025`) — QUEUED FOR SESSION 2** (e.g., Nvidia/BTC confirmed breakouts → lagging semiconductor suppliers / ecosystem coins).
+6. **Truth-Market Divergence (Polymarket / Kalshi vs. Spot) — QUEUED FOR SESSION 2** (free Polymarket public API).
+
+### Part C — Complementary Active Engines Still on the Workbench
+- **Supercharged Copula Pair-Rotator + Macro Cash Valve** (upgrading Hamza's `repo/qap` with nonlinear tail copulas + cash escape hatch for crypto twins & stock/ETF twins).
+- **Cycle / Euphoria Profit-Taker + Liquidity-Sweep Bear-Trap Engine** (selling parabolic hype like BTC 126k instead of waiting for a 100d SMA break; catching failed breakdowns / Halperin's *Marketron* crowd traps).
+- **Indian Spot Equities Arena (NSE / NIFTY `.NS` via Yahoo)** with realistic Indian delivery costs (brokerage + STT) for cross-continent validation & local practicality.
 
 ---
 
-## 4. Current Repository State & Clean Undo History
-- `4ba3495` — Legacy baseline checkpoint (pre-pivot snapshot).
-- `528df7e` — Spot-only extensible research lab + `AGENTS.md` + `RESEARCH_LOG.md` Entry #001 (5 synthetic paper modules tested across 3 virtual worlds).
-- `6350eee` — Real-Market Spot Lab (`real_data.py`, `real_backtest.py`, `real_strategies.py`, `run_real_spot_lab.py`) + `RESEARCH_LOG.md` Entry #002. All **474 tests passing**.
+## 4. Session 2 Tactical Action Plan (Do in Order — One Clean Milestone Per Commit)
 
-### What Real Data (2016 – Nov 20, 2026) Already Proved vs. Ruled Out
-- **Ruled Out:** Blind daily dip-buying on ETFs (+0.8%/yr, −36% crash) or crypto (−10.1%/yr, −37% in 2026); weekly ETF churning; standalone volatility-managed equities (refuted by Oct 2026 pre-registered replication).
-- **Survivor #1 (US Multi-Asset Spot ETFs):** *Canary Crash-Shield Momentum* (`HAA` + 5-day staggered book) — **+15.3%/yr** full (2016–26) and **+13.9%/yr** unseen OOS (2022–26) with **−14.6% max crash** (vs S&P 500 +10.2% / −24.5%), **−2.6%** in 2022, **+23.1%** YTD in 2026.
-- **Survivor #2 (Binance Spot Crypto):** *Vol-Capped Spot Trend + USDT Cash Shield* — **+13.7%/yr** unseen OOS (2024–26) with **−26.5% max crash** (vs BTC −53% and Top-8 −69%), **+16.2%** in 2025, only **−7.3%** in 2026 crash while sitting 65% in cash.
-
----
-
-## 5. Expanded Frontier (Active Brainstorming Direction — Nov 21, 2026)
-Hamza wants to go **far beyond passive buy-and-hold-until-cash**—no rigid rule locks, everything applied across **crypto, stocks, and multi-asset markets**, focused on **real wealth creation with minimum risk**:
-1. **Active Cycle & Euphoria Profit-Taking** (buy deep fear, sell vertical euphoria, re-buy the next flush—like BTC 57k → 126k → 60k → 80k—using asymmetric breakout/continuation + parabolic exhaustion triggers).
-2. **Next-Gen Copula / Anchored Pair Rotation (Upgrading `repo/qap`)** — Instead of holding one coin through a −40% drop or shorting a pair, use **nonlinear tail copulas** (Tadi & Witzany 2025; Vine Copula `arXiv:2610.20037`) to rotate spot inventory between coupled assets + a cash escape hatch when the shared anchor breaks, harvesting volatility ("rebalancing bonus / Shannon's Demon").
-3. **Reflexivity & 4th-Dimension Crowd-Trap ("Anti-Pattern") Trading** — Based on **Igor Halperin's *Boom-Busty Marketron* (`arXiv:2611.01185`, Oct 31, 2026)**: patterns work because crowds react to them, then *break* when crowds over-crowd and try to front-run each other (liquidity sweeps / failed breakouts / stop-hunts).
-4. **Event, Hype, IPO & Scandal Overreaction Engine** — Riding early hype/IPO pops with tight trailing exits, waiting for the post-hype washout dip, and separating temporary headline panics (scandal overreactions) from structural value destruction.
-5. **Cross-Asset Lead-Lag Spillovers** — Slow information diffusion across fragmented coins/sectors (Guo et al. 2024; `arXiv:2606.00071`).
-6. **Upgrading the World Simulator** — Inject **Hype Waves, Reflexive Crowding Loops, Copula-Coupled Pairs, and Sudden Scandal Shocks** so we can stress-test these systems on regimes that haven't even happened yet, then validate every survivor on real continuous market data.
-
----
-
-## 6. Pending Next Moves (Update Before Switching Chats)
-- Continue brainstorming with Hamza in this session to pick the **top 2–3 next-gen strategy prototypes** to build and test next.
-- Before starting the fresh chat, update Section 5 & 6 of this file with our exact chosen priorities, then tell the new session: *"Read `AGENTS.md`, `SESSION_HANDOFF.md`, and `RESEARCH_LOG.md`, and let's build the next milestone."*
+1. **Milestone #1 — Build & Torture-Test the "All-Weather Core Portfolio" (Combining Survivors #1 + #3 + VIX Airbag):**
+   - Combine **Canary Crash-Shield (`HAA + BIL + VIX Airbag`)** with **VIX-Guarded Month-End Pension Rebalancer** (which sits 90% in T-Bills and makes +10% in bear markets!) — check correlation, parameter-stability heatmap (prove zero magic-number overfitting), and test the exact same core logic on **Indian Spot ETFs/Stocks (`.NS`)**!
+2. **Milestone #2 — Overhaul Crypto Spot into a Low-Turnover Cycle & Copula-Pair Harvester:**
+   - Cut crypto turnover from `20x/yr` down to `< 6x/yr` (slower trend + hysteresis band + BTC macro canary) so it survives `35 bps` fees cleanly.
+   - Add **Parabolic Euphoria Profit-Taking** (distance from trend + vol blow-off + funding extreme) + test **Copula Pair-Rotation with Cash Escape Hatch** (upgrading `repo/qap`) on `BTC/ETH/SOL/BNB`.
+3. **Milestone #3 — Test Two Fresh Unexplored Structural Alphas (Quiet Cousin Lead-Lag + Single-Stock Leveraged ETF Closing Flows or Polymarket Divergence):**
+   - Build strictly causal, fee-adjusted real-market tests; keep what survives, ruthlessly kill what fails.
+4. **Milestone #4 — Upgrade the World Simulator + Live Zero-Code Paper-Tracking Signal Sheet:**
+   - Only *after* locking 2–3 real-market survivors, add a simple daily/weekly plain-English **Paper-Trade Signal Dashboard** showing exact current allocations as of today (Nov 2026) so Hamza can track them live on paper with zero risk before ever committing capital.
