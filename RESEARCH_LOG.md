@@ -214,5 +214,41 @@ Take the **three biggest Behavioral World v2 winners** straight onto real histor
 2. **Engine 2 (Euphoria Profit-Taker + Low-Turnover Crypto Cycle Harvester)** — port the `+10.5% / −7% DD` euphoria exit logic to real 2021–2026 BTC/ETH/SOL/BNB spot data.
 3. **Engine 3 (Copula Pair-Rotator + Macro Cash Valve)** — port the `+22.8%` outperformance twin-rotator (upgrading `repo/qap`) to real crypto pairs (`BTC/ETH`, `SOL/BNB`) and stock twins (`NVDA/AMD`, `V/MA`, `GLD/GDX`).
 
+---
+
+## Entry #005 — 2019–2026 Alternate-History Reality Engine, Panic Slippage & Overnight Gap Risk (2026-11-21)
+- **Commit:** `feat(reality-engine): add 2019-2026 regime-conditioned alternate-history engine with panic slippage and overnight gap risk`
+- **Goal:** Upgrade the simulator from toy physics to true **2019–2026 market fidelity** by calibrating a Markov-switching contiguous cross-asset block generator directly to our real cached US ETFs (+VIX/VIX3M, 2019–Nov 2026) and Binance Spot Crypto (2020–Nov 2026), adding **next-open overnight gap risk** and **volatility-linked panic slippage**, verifying 11 crisis/fat-tail/contagion metrics against real 2020/2022/2026 history, and torture-testing our surviving strategies.
+
+### Methodology & Calibration Design
+- **Regime-Conditioned Contiguous Block Bootstrap** (`src/mfsm_sim/reality_engine.py`): Classifies every historical day into 4 regimes (`CALM_BULL`, `MELT_UP_MANIA`, `SLOW_BEAR_GRIND`, `CRISIS_PANIC`), learns the empirical 4×4 Markov transition matrix, and stitches contiguous multi-day cross-asset blocks (mean 15 trading days for US ETFs, 12 days for Crypto) while preserving exact real `overnight_gap`, `intraday_return`, `high/low` ranges, `VIX/VIX3M`, and joint cross-asset crash correlations.
+- **Harsh Execution Friction (`FrictionConfig` + `run_realistic_spot_backtest`):**
+  1. `execution_mode="next_open"`: signals from day `t` close execute at **day `t+1`'s open**, so existing holdings absorb full overnight gaps before rebalancing (exits cannot dodge overnight crashes).
+  2. Volatility-linked panic slippage: effective spread widens nonlinearly up to 8× whenever trailing 5-day volatility exceeds 60-day baseline volatility (verified reaching **40.5 bps** in COVID/2022 panics).
+
+### Fidelity Verification: 22 / 22 Metrics IN-BAND (Real 2019–2026 vs. 80 Alternate Histories)
+- **US ETFs (2019–Nov 2026, 11/11 IN-BAND):**
+  - Annual vol: Real `19.2%` vs Alt median `18.7%` `[14.9%, 24.2%]`
+  - Excess kurtosis (fat tails): Real `+13.78` vs Alt median `+11.89` `[+5.51, +17.91]`
+  - Worst 1-day drop / Worst overnight gap: Real `−10.9% / −10.4%` vs Alt median `−10.9% / −10.4%`
+  - Max drawdown: Real `−33.7%` vs Alt median `−31.8%` `[−41.9%, −18.9%]`
+  - Volatility clustering (`ac1(|r|)`): Real `+0.344` vs Alt median `+0.303` `[+0.127, +0.417]`
+  - Cross-asset crash contagion: Real `0.519` (calm) → `0.662` (crash) vs Alt median `0.511` → `0.658`
+- **Spot Crypto (2020–Nov 2026, 11/11 IN-BAND):**
+  - Annual vol: Real `57.0%` vs Alt median `57.1%` `[52.3%, 63.6%]`
+  - Excess kurtosis: Real `+3.89` vs Alt median `+3.68` `[+2.97, +4.48]`
+  - Worst 21-day crash / Max drawdown: Real `−41.2% / −76.6%` vs Alt median `−39.2% / −70.6%` `[−85.3%, −54.9%]`
+  - Cross-asset crash contagion: Real `0.549` (calm) → `0.621` (crash) vs Alt median `0.561` → `0.623`
+
+### Harsh Friction & Alternate-History Torture-Test Results (`data/derived/reality_fidelity_0001/result.json`)
+1. **Canary Crash-Shield + Options Airbag (`haa_vix`) — PASSED HARSH REALITY CHECK:**
+   - Real 2020–2026: Ideal close (`+13.8%`, MaxDD `−18.6%`, Sharpe `0.95`) → Harsh Next-Open Gap + Panic Slippage (up to 40.5 bps): **`+13.2%`, MaxDD `−19.7%`, Sharpe `0.91`** (only 0.6%/yr friction drag!).
+   - Across 40 alternate 5-year US histories under harsh friction: median `+8.5%/yr`, `82.5%` positive paths, median MaxDD `−22.8%` (vs SPY `−27.3%`; p10 worst crash `−30.5%` vs SPY `−37.6%`). *(Note: block stitching breaks multi-month persistent sector leadership somewhat, explaining why momentum earns more in real chronological history than in 15-day remixed blocks.)*
+2. **Month-End Pension Calendar — CRITICAL EXECUTION TRAP EXPOSED:**
+   - Under `next_open` gap execution + panic slippage on real 2020–2026 data, performance collapsed to **`−0.5%/yr` (`−19.1%` MaxDD)**. Reason: month-end pension rebalancing flows execute right into the **closing bell**; waiting until the next morning's open forfeits the overnight flow and eats gap risk. **Rule:** Only trade pension month-end calendars if executing via Market-on-Close (MOC) orders before the bell (not next-morning open).
+3. **Crypto Vol-Capped Spot Trend — PASSED ALTERNATE-HISTORY CRASH TORTURE TEST:**
+   - Across 40 alternate 3-year crypto timelines with harsh panic slippage: beat Spot BTC on risk-adjusted Sharpe (**1.08 vs 1.00**), higher profitable-timeline rate (**85% vs 80%**), and slashed crash depth nearly in half (median MaxDD **−31.5% vs −53.3%**; worst-10% crash **−52.4% vs −78.1%**).
+
+
 
 

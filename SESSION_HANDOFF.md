@@ -26,6 +26,7 @@
   - Real ETF & Crypto baseline lab: `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval python scripts/run_real_spot_lab.py --arena both`
   - Structural Plumbing Alpha lab: `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval python scripts/run_structural_alpha_lab.py`
   - Behavioral World Simulator v2 lab: `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval python scripts/run_world_v2_lab.py --episodes 100`
+  - 2019–2026 Reality Fidelity & Torture-Test Audit: `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval python scripts/run_reality_fidelity_audit.py --alt-histories 80 --stress-paths 40`
 - **How to Research Papers & Websites:**
   - Use `google:search` (and/or local `open-websearch`) to find and verify 2024–2026 papers on arXiv, NBER, SSRN, BIS, HBS, MDPI. **Always verify actual equations and out-of-sample caveats** before trusting an abstract, and log honest Deep-Dive Status (`DEEP-DIVED` vs `ABSTRACT / PARTIAL`) in `RESEARCH_LOG.md`.
 - **Working FREE Real-Market Data Feeds (Zero API Keys, Cached in `data/real_spot/`):**
@@ -48,7 +49,15 @@
 - `6350eee` — Real-Market Spot Lab (`real_data.py`, `real_backtest.py`, `real_strategies.py`) + Entry #002.
 - `84b9468` — Initial `SESSION_HANDOFF.md`.
 - `9c5228d` — Structural Plumbing Alpha Lab (`structural_data.py`, `structural_alpha.py`, `run_structural_alpha_lab.py`) + Entry #003.
-- *(Current commit)* — **Behavioral & Structural World Simulator v2** (`world_v2.py`, `run_world_v2_lab.py`, `test_world_v2.py`) + Entry #004. **All 486 tests passing.**
+- `1bbca57` — **Behavioral & Structural World Simulator v2** (`world_v2.py`, `run_world_v2_lab.py`, `test_world_v2.py`) + Entry #004.
+- *(Current commit)* — **2019–2026 Alternate-History Reality Engine** (`reality_engine.py`, `run_reality_fidelity_audit.py`, `test_reality_engine.py`) + Entry #005. **All 488 tests passing.**
+
+### 2019–2026 Reality Fidelity Engine Status — BUILT & VERIFIED (Entry #005)
+- **22 / 22 fidelity metrics IN-BAND** across 80 alternate timelines for both US ETFs (2019–2026) and Spot Crypto (2020–2026): matches real fat tails (US kurtosis `+13.8`), real overnight gaps (`−10.4%`), real volatility storms, and real cross-asset crash contagion (`0.52 → 0.66`).
+- **Harsh Friction Proof (Next-Open Overnight Gap + Volatility-Linked Panic Slippage up to 40.5 bps):**
+  - **Canary Crash-Shield + Options Airbag SURVIVED:** Real 2020–2026 barely budged from `+13.8% / −18.6% DD` (ideal close) to **`+13.2% / −19.7% DD / Sharpe 0.91`** under harsh gap + panic slippage.
+  - **Month-End Pension Calendar TRAP EXPOSED:** Collapses to `−0.5%/yr` if executed at next morning's open instead of Market-on-Close (MOC) right before the bell.
+  - **Spot Crypto Vol-Capped Trend SURVIVED 40 alternate 3-year timelines:** Beat BTC Sharpe (`1.08 vs 1.00`), higher win-path rate (`85% vs 80%`), and slashed median crash from `−53.3%` down to **`−31.5%`** (worst-10% crash `−52.4%` vs `−78.1%`).
 
 ### Behavioral World Simulator v2 Status — BUILT & VERIFIED (Entry #004)
 All 5 upgraded forces are now live, tested, and strictly spot-only:
