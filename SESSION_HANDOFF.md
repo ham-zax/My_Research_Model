@@ -25,6 +25,7 @@
   - Full test suite: `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval --extra test pytest -q`
   - Real ETF & Crypto baseline lab: `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval python scripts/run_real_spot_lab.py --arena both`
   - Structural Plumbing Alpha lab: `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval python scripts/run_structural_alpha_lab.py`
+  - Behavioral World Simulator v2 lab: `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval python scripts/run_world_v2_lab.py --episodes 100`
 - **How to Research Papers & Websites:**
   - Use `google:search` (and/or local `open-websearch`) to find and verify 2024–2026 papers on arXiv, NBER, SSRN, BIS, HBS, MDPI. **Always verify actual equations and out-of-sample caveats** before trusting an abstract, and log honest Deep-Dive Status (`DEEP-DIVED` vs `ABSTRACT / PARTIAL`) in `RESEARCH_LOG.md`.
 - **Working FREE Real-Market Data Feeds (Zero API Keys, Cached in `data/real_spot/`):**
@@ -46,7 +47,16 @@
 - `528df7e` — Extensible spot-only synthetic lab + `AGENTS.md` + `RESEARCH_LOG.md` Entry #001 (5 synthetic 2024–2026 paper modules).
 - `6350eee` — Real-Market Spot Lab (`real_data.py`, `real_backtest.py`, `real_strategies.py`) + Entry #002.
 - `84b9468` — Initial `SESSION_HANDOFF.md`.
-- *(Current commit)* — Structural Plumbing Alpha Lab (`structural_data.py`, `structural_alpha.py`, `run_structural_alpha_lab.py`) + Entry #003 + Updated Handoff Plan. **All 477 tests passing.**
+- `9c5228d` — Structural Plumbing Alpha Lab (`structural_data.py`, `structural_alpha.py`, `run_structural_alpha_lab.py`) + Entry #003.
+- *(Current commit)* — **Behavioral & Structural World Simulator v2** (`world_v2.py`, `run_world_v2_lab.py`, `test_world_v2.py`) + Entry #004. **All 486 tests passing.**
+
+### Behavioral World Simulator v2 Status — BUILT & VERIFIED (Entry #004)
+All 5 upgraded forces are now live, tested, and strictly spot-only:
+1. **Hype Waves & FOMO Spirals:** Selling vertical euphoria into cash made **+10.51%** (81% win, −7.0% avgDD) vs. Buy & Hold **+3.83%** (−25.6% avgDD).
+2. **Reflexive Crowd Traps** (Bear Traps + Genuine Breakdowns + Bull Traps): Liquidity-sweep harvester made **+1.72%** (80% win, −1.6% avgDD) vs. Buy & Hold **−5.32%**.
+3. **Two Kinds of Scandals** (50% PR Panic / 50% Real Fraud, identical on Day 1): Waiting 4–9 ticks for floor hold + hard stop made **+2.91%** (worst 5% **0.00%**) vs. Day-1 Blind Dip-Buy **−9.20%** (worst 5% −29.3%).
+4. **Mechanical Plumbing** (Gamma-Flip radar + Leveraged-ETF flow + Pension calendar): Built & verified non-flattering on quiet volatility.
+5. **Coupled Asset Twins** (asymmetric lower-tail crash coupling + 15% permanent breakup risk): Empirical-copula spot pair-rotator + macro cash valve made **+0.10%** vs. passive 50/50 **−22.70%** (+22.8 percentage points outperformance, cutting drawdown in half).
 
 ### Part A — Previous 5 Core Findings (Real 2016–Nov 2026 Markets)
 1. **Canary Crash-Shield Momentum (Survivor #1 — Upgraded to Monster Status):**
@@ -94,5 +104,5 @@
    - Add **Parabolic Euphoria Profit-Taking** (distance from trend + vol blow-off + funding extreme) + test **Copula Pair-Rotation with Cash Escape Hatch** (upgrading `repo/qap`) on `BTC/ETH/SOL/BNB`.
 3. **Milestone #3 — Test Two Fresh Unexplored Structural Alphas (Quiet Cousin Lead-Lag + Single-Stock Leveraged ETF Closing Flows or Polymarket Divergence):**
    - Build strictly causal, fee-adjusted real-market tests; keep what survives, ruthlessly kill what fails.
-4. **Milestone #4 — Upgrade the World Simulator + Live Zero-Code Paper-Tracking Signal Sheet:**
-   - Only *after* locking 2–3 real-market survivors, add a simple daily/weekly plain-English **Paper-Trade Signal Dashboard** showing exact current allocations as of today (Nov 2026) so Hamza can track them live on paper with zero risk before ever committing capital.
+4. **Milestone #4 — Live Zero-Code Paper-Tracking Signal Sheet:**
+   - Once 2–3 real-market survivors pass torture tests (including Indian NSE `.NS`), add a simple daily/weekly plain-English **Paper-Trade Signal Dashboard** showing exact current spot allocations as of today (Nov 2026) so Hamza can track them live on paper with zero risk before ever committing capital.

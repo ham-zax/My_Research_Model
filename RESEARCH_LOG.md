@@ -179,4 +179,40 @@ Before trusting Survivors #1 and #2 with a single dollar of real money:
 - **Ruled Out:** Simple overnight-only ranking inside HAA (`+12.1%` vs `+15.9%`).
 - **Exposed Flaw in Crypto Trend Engine:** Rebalancing every 5 days (`20x/yr` turnover) degrades heavily at `35 bps` stress fees (`+12.0% → +7.6%` OOS; `+5.4% → +1.3%` full), and naive funding-rate euphoria trimming barely added `+0.3%/yr`. Crypto needs **much lower turnover (weekly/biweekly + hysteresis buffer)** and a **macro BTC/ETH canary + true cycle/euphoria exit** in Session 2.
 
+---
+
+## Entry #004 — Behavioral & Structural World Simulator v2 (The 5-Force Wind Tunnel) (2026-11-21)
+- **Commit:** `feat(world-v2): upgrade simulator with hype waves, crowd traps, two scandals, coupled twins, and plumbing flows`
+- **Goal:** Upgrade our simulator from basic calm-noise/dump mechanics into a realistic **5-force behavioral & structural wind tunnel** so we can invent and stress-test next-generation spot-only strategies (selling euphoria, liquidity-sweep traps, scandal triage, copula pair-rotation + cash escape, and mechanical plumbing) before validating survivors on real 2016–2026 data.
+
+### Papers & Mechanisms Modeled
+
+| # | Source (Verified Citation) | Behavioral / Plumbing Mechanism Built | Deep-Dive Status |
+|---|---|---|---|
+| 18 | **Igor Halperin (Oct 31, 2026)** — *Boom-Busty Marketron as a Model of Market Dynamics: How Investor-Market Reflexivity Amplifies Non-Equilibrium*, `arXiv:2611.01185` ([HTML](https://arxiv.org/html/2611.01185v1)) | Reflexive FOMO capital recruitment pushing price far above fair value until finite crowd cash exhausts and unwinds (`HYPE_CYCLE`), plus reflexive crowd level-sweeps (`CROWD_TRAP`). | **ABSTRACT / CONCEPTUAL** — Built clean finite-cash FOMO spiral + clustered stop-sweep simulator; full 99-page PDE/state-space formalism not copied verbatim. |
+| 19 | **Yinhong Zhao (Aug 29, 2026)** — *Preying on Leveraged ETFs*, `arXiv:2608.03703v4` ([PDF](https://arxiv.org/pdf/2608.03703)) | Mandated same-direction Leveraged-ETF rebalancing flow proportional to prior big move (`letf_flow_strength`) inside `MECHANICAL_PLUMBING`, alongside Harvey (2025) month-end pension rebalancing and 0DTE Gamma-Flip dealer hedging (Molasses above flip vs. Nitroglycerin below flip). | **DEEP-DIVED (Intro, KOSPI 2026 case study, rebalancing mechanics)** |
+| 20 | **Tadi & Witzany (2025) + Vine Copula Literature (`arXiv:2610.20037`) + Hamza's `repo/qap`** | `COUPLED_TWINS` simulator: two spot assets sharing a latent macro anchor with asymmetric lower-tail crash coupling, temporary single-twin dislocations, and 15% permanent structural decoupling risk; tested with an empirical rank-copula spot rotator + macro cash valve. | **ABSTRACT / CONCEPTUAL** — Empirical rank-CDF spread copula prototype verified; parametric Clayton/t-copula fitting reserved for real-market Session 2 build. |
+
+### What Changed
+- Added `src/mfsm_sim/world_v2.py`: Deterministic, strictly causal, closed-accounting Behavioral & Structural World Simulator v2 implementing all 5 requested forces (`HYPE_CYCLE`, `CROWD_TRAP` mixing Bear Traps / Genuine Breakdowns / Bull Traps, `SCANDAL_PR_PANIC` vs. `SCANDAL_STRUCTURAL_FRAUD`, `MECHANICAL_PLUMBING`, and `COUPLED_TWINS`) with hard long-only spot cash execution (`allocation in [0, 1]`, unit simplex on twins).
+- Added `scripts/run_world_v2_lab.py`: 500-episode multi-regime stress-test benchmark (100 episodes per regime) testing spot-only prototypes against Buy & Hold and Blind Dip-Buy.
+- Added `tests/test_world_v2.py`: 9 new verification tests (determinism, hard no-shorting/no-leverage guards, FOMO overshoot & unwind, identical Day-1 scandal look with horizon divergence, bear-trap vs. genuine-breakdown separation, temporary vs. permanent twin decoupling). **All 486 tests pass.**
+
+### Honest Measured Results (500 Stress-Test Episodes — `data/derived/world_v2_lab_0002/result.json`)
+
+| World v2 Regime (100 episodes each) | Buy & Hold | Blind Dip-Buy | **Upgraded Spot Prototype** | Honest Takeaway |
+|---|---:|---:|---:|---|
+| **1. Hype Waves & FOMO Spirals** | `+3.83%` *(avgDD −25.6%)* | — | **Euphoria Profit-Taker: `+10.51%`** *(81% win, avgDD −7.0%, 78% cash)* | **BIG WIN:** Selling vertical stretch into cash nearly triples return and cuts crash pain by 3.7x. |
+| **2. Reflexive Crowd Traps** *(45% bear trap, 35% real break, 20% bull trap)* | `−5.32%` *(avgDD −14.4%)* | `+3.77%` *(avgDD −2.3%)* | **Bear-Trap Harvester: `+1.72%`** *(80% win, avgDD −1.6%)* | **HONEST TRADE-OFF:** Waiting for post-sweep reclaim cuts drawdown, but forfeits part of fast 4-bar snap-backs. |
+| **3. Two Kinds of Scandals** *(50% PR Panic / 50% Real Fraud, identical Day 1)* | `−16.33%` *(worst5% −36.7%)* | `−9.20%` *(worst5% −29.3%)* | **Patient Floor-Buyer: `+2.91%`** *(avgDD −0.3%, worst5% **0.00%**)* | **BIG WIN:** Refusing Day-1 buys and waiting 4–9 ticks for floor hold dodged 100% of structural frauds. |
+| **4. Mechanical Plumbing** *(Gamma Flip + LETF + Pension)* | `+0.07%` *(avgDD −6.1%)* | `+0.35%` | **Simple Threshold Harvester: `−0.28%`** *(99% cash)* | **HONEST CHECK:** Quiet baseline volatility rarely tripped fixed thresholds; proves the wind tunnel doesn't hand out fake free lunch. |
+| **5. Coupled Twins** *(45% bear crashes + 15% permanent breakups)* | `−24.2% / −23.8%` *(50/50: −22.7%)* | — | **Copula Rotator + Cash Valve: `+0.10%`** *(+22.8% over 50/50, DD cut in half!)* | **BIG WIN:** Rotating cheap spot twins + macro cash escape valve + 4.2σ breakup guard crushed holding either twin. |
+
+### Next Step (Session 2 — Real-Market Builds)
+Take the **three biggest Behavioral World v2 winners** straight onto real historical data (US Stocks/ETFs, Indian NSE `.NS`, and Binance Spot Crypto):
+1. **All-Weather Core Portfolio** (Survivors #1 + #3 + VIX Airbag + Indian `.NS` cross-market proof).
+2. **Engine 2 (Euphoria Profit-Taker + Low-Turnover Crypto Cycle Harvester)** — port the `+10.5% / −7% DD` euphoria exit logic to real 2021–2026 BTC/ETH/SOL/BNB spot data.
+3. **Engine 3 (Copula Pair-Rotator + Macro Cash Valve)** — port the `+22.8%` outperformance twin-rotator (upgrading `repo/qap`) to real crypto pairs (`BTC/ETH`, `SOL/BNB`) and stock twins (`NVDA/AMD`, `V/MA`, `GLD/GDX`).
+
+
 
