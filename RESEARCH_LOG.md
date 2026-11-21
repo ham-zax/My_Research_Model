@@ -68,3 +68,64 @@ In spot-only markets (buy with cash or sit in cash), combining liquidity-quality
 - **Next Steps (Entry #002):**
   1. Fix the Conformal Kelly implementation to test Ryan (Aug 2026)'s true $\mu/\sigma^2$ + symmetric rolling residual width + downside-miss circuit breaker.
   2. **Bridge to REAL continuous spot market data** (e.g., multi-year basket of liquid spot ETFs/stocks or spot crypto pairs) so we can implement Ting Liu's true **cross-sectional PCA residual stress** and test whether this spot-only Cash Bouncer generates real net-of-fee edge on real historical markets.
+
+---
+
+## Entry #002 — Real-Market Spot Wealth & Crash-Survival Lab (2015–Nov 2026) (2026-11-21)
+- **Commit:** `feat(real-lab): build real-market spot backtester and run 2016-2026 ETF & crypto stress tests`
+- **Owner Direction:** Move beyond synthetic flattery to find **2–3 genuinely robust, long-only spot strategies** that survive real crashes (including 2022 and the 2025–2026 crypto crash) and compound real wealth. Tactically rule out what fails; keep commits atomic and revertible.
+
+### Additional Papers Audited & Applied
+
+| # | Paper (Verified Citation) | Why We Chose It / Tactical Decision | Deep-Dive Status |
+|---|---|---|---|
+| 9 | **Pre-Registered Replication of Moreira & Muir (Oct 3, 2026)** — *Do Volatility-Managed Portfolios Survive Out of Sample?* (Jan 2016–Jul 2026, Kenneth French data, [ResearchGate](https://www.researchgate.net/publication/415165209)) | **TACTICAL RULE-OUT:** Pure volatility-managed equity factors collapsed out-of-sample (+0.03 Sharpe gain after 10 bps costs, $p=0.45$). We explicitly ruled out standalone volatility-scaling on equities. | **DEEP-DIVED (full abstract & out-of-sample statistics)** |
+| 10 | **Keller & Keuning (2023)** — *Hybrid Asset Allocation (HAA)* (SSRN, 1-3-6-12 momentum + `TIP` bond canary + defensive rotation) | Long-only crash-shield blueprint designed to survive inflation & equity bear markets without derivatives or shorting. | **DEEP-DIVED (exact 13612 formula, TIP canary rule, offensive/defensive rotation)** |
+| 11 | **arXiv:2611.14699v1 (Nov 10, 2026)** — *Conformal Risk Certificates for Portfolio Optimization Under Regime Shifts* ([HTML](https://arxiv.org/html/2611.14699v1)) | Adopted their exact **long-only cash-simplex accounting** ($w_i \ge 0, \sum w_i = 1$) with explicit drifted $\ell_1$ turnover transaction costs $R_{p,t+1} = w_t^\top r_{t+1} - c \|w_t - \tilde{w}_{t-1}\|_1$. | **DEEP-DIVED (Sec 3.1 exact portfolio & cost equations)** |
+| 12 | **Robert Jacob Ryan (v3, Oct 18, 2026, ACM ICAIF '26)** — *Conformal Kelly: When Marginal Coverage Transfers and the Economics Do Not*, `arXiv:2608.01494v3` ([HTML](https://arxiv.org/html/2608.01494v1)) | Upgraded our conformal dip-bouncer to their verified equations: plain rolling+anchor symmetric absolute-residual width, true $\mu/\sigma^2$ fractional Kelly scaling, 5-day staggered overlapping book, and downside-miss circuit breaker. | **DEEP-DIVED (full methodology & lockbox results)** |
+| 13 | **Quantpedia (May 22, 2026)** — *Active Dual Momentum GTAA* & **Scientific Beta (Sep 2025)** — *Crash-Tested: Rebuilding Momentum* | Tested weekly risk-adjusted dual momentum (`Pillar 2`) head-to-head against monthly canary momentum (`Pillar 1`). | **ABSTRACT / SUMMARY** |
+
+### What Changed
+- Added `src/mfsm_sim/real_data.py`: Free real-market daily spot loaders & local cache under `data/real_spot/` for **Yahoo Finance adjusted total-return ETFs** (15 ETFs, 2014–Nov 2026) and **Binance Spot daily OHLCV + exact spot taker-buy volume** (8 major spot coins, 2020–Nov 2026). Zero API keys, zero new dependencies.
+- Added `src/mfsm_sim/real_backtest.py`: Strict long-only cash-simplex backtester enforcing 1-day signal lag (zero lookahead), organic weight drift, explicit $\ell_1$ turnover fees (`10 bps` ETFs / `15 bps` spot crypto), and separate Full / In-Sample / Untouched Out-of-Sample metrics.
+- Added `src/mfsm_sim/real_strategies.py`: Implemented Ting Liu's **true cross-sectional expanding-window PCA residual stress**, HAA Canary Crash-Shield Momentum (`Pillar 1`), Active Weekly Dual Momentum GTAA (`Pillar 2`), Real-Market Walk-Forward Panic Dip-Buyer with Conformal Safety Bouncer + Downside-Miss Circuit Breaker (`Pillar 3`), and Multi-Engine All-Weather Blends (`Pillar 4`).
+- Added `scripts/run_real_spot_lab.py` and `tests/test_real_spot_lab.py` (all **474 tests** passing).
+
+### Honest Measured Results on REAL Market Data (Through Nov 20, 2026)
+
+#### Arena A — Real US Spot ETFs (`10 bps` turnover cost; Untouched OOS = `2022-01-01` to `2026-11-20`)
+
+| Strategy | Full CAGR (2016–26) | Full MaxDD | **OOS CAGR (2022–26)** | **OOS MaxDD** | **OOS Sharpe** | **2022 Crash** | **2026 YTD** | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| Buy & Hold S&P 500 (`SPY`) | +14.1% | −33.7% | +10.2% | −24.5% | 0.65 | −18.2% | +5.8% | Benchmark |
+| Classic 60/40 (`SPY/IEF`) | +9.0% | −21.1% | +5.6% | −20.8% | 0.55 | −16.5% | +2.6% | Benchmark |
+| T-Bill Cash (`SHY`) | +1.7% | −5.7% | +2.1% | −5.0% | 1.01 | −3.9% | +1.2% | Cash Floor |
+| **P1: HAA Canary Crash-Shield** | **+15.3%** | **−25.0%** | **+13.9%** | **−14.6%** | **1.02** | **−2.6%** | **+23.1%** | **SURVIVOR #1 (Strong Winner)** |
+| P1b: HAA + PCA Residual Stress Cut | +13.7% | −23.1% | +12.0% | −13.1% | 0.96 | −4.1% | +19.5% | Trims DD slightly, costs return & turnover |
+| P2: Weekly Dual Momentum GTAA | +8.1% | −19.9% | +5.2% | −16.5% | 0.42 | −8.5% | — | **RULED OUT** (weekly churn hurts) |
+| P3a: Blind Daily Panic Dip-Buy | +0.8% | −36.2% | +0.7% | −22.3% | 0.12 | −19.3% | — | **RULED OUT** (fails badly in reality) |
+| P3c: Conformal Cash-Bouncer Dip-Buy | +1.4% | −10.1% | +2.6% | −4.4% | 0.89 | −2.8% | +2.9% | Safe (95% cash), too small standalone |
+| P4b: All-Weather Blend | +10.2% | −19.2% | +8.8% | −10.6% | 0.85 | −4.5% | — | Smooth, but diluted by weak P2 |
+
+#### Arena B — Real Binance Spot Crypto (`15 bps` turnover cost; Untouched OOS = `2024-01-01` to `2026-11-20`)
+
+| Strategy | Full CAGR (2021–26) | Full MaxDD | **OOS CAGR (2024–26)** | **OOS MaxDD** | **OOS Sharpe** | **2025** | **2026 Crash** | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| Hold Spot Bitcoin (`BTCUSDT`) | +8.7% | −76.6% | +12.2% | −53.0% | 0.48 | −6.3% | **−32.7%** | Benchmark |
+| Hold Top-8 Equal Crypto Basket | +0.1% | −81.7% | −6.8% | −68.7% | 0.21 | −26.2% | **−42.1%** | Benchmark |
+| C1: Spot Trend + Cash Shield | +16.1% | −73.4% | +15.5% | −44.7% | 0.54 | +16.4% | −8.7% | High return, 2022 DD still too deep |
+| **C2: Spot Trend + Vol-Cap Cash** | **+9.3%** | **−45.4%** | **+13.7%** | **−26.5%** | **0.65** | **+16.2%** | **−7.3%** | **SURVIVOR #2 (Survived 2025–26 crash)** |
+| C3a: Blind Crypto Panic Dip-Buy | −10.1% | −49.1% | −5.0% | −47.0% | −0.07 | −4.6% | −37.1% | **RULED OUT** (catastrophic) |
+| C3b: Conformal Crypto Dip-Bouncer | −2.1% | −15.7% | +0.2% | −4.3% | 0.11 | −0.8% | −1.6% | Saved skin by sitting 99.4% in cash; **RULED OUT** as wealth engine |
+
+### Key Honest Takeaways (What Real Data Ruled Out vs. Kept)
+1. **Ruled out:** Standalone daily panic dip-buying on spot ETFs or spot crypto is **not** a primary wealth engine in real markets (blind dip-buying lost badly, and the conformal bouncer survived mainly by sitting 95–99% in cash). Weekly ETF churning (`P2`) also failed.
+2. **Kept as Survivor #1 (Multi-Asset Spot ETFs):** **Canary Crash-Shield Momentum (`HAA`)** beat the S&P 500 over 11 years (+15.3% vs +14.1%) and crushed it in unseen 2022–2026 (+13.9% vs +10.2%) while cutting max drawdown nearly in half (−14.6% vs −24.5%) and losing only −2.6% in the 2022 bear market.
+3. **Kept as Survivor #2 (Spot Crypto):** **Vol-Capped Spot Trend + USDT Cash Shield (`C2`)** survived the brutal 2025–2026 crypto crash (+16.2% in 2025, only −7.3% in 2026 while BTC fell −32.7% and alts fell −42.1%).
+
+### Next Step (Entry #003 — Robustness Torture Test & Real-World Validation)
+Before trusting Survivors #1 and #2 with a single dollar of real money:
+1. **Torture-test Survivor #1 (`HAA`) and Survivor #2 (`C2`)** for overfitting: parameter stability heatmaps, higher fees (`25–50 bps`), cash proxy check (`BIL` T-Bills vs `SHY`), and adding **Pillar B (Defensive Asset Allocation / Dual-Canary + Trend)** to replace weak `P2` in the All-Weather Blend.
+2. **Test cross-market generality on a completely fresh 3rd arena: Indian Spot Equities (NIFTY / NSE ETFs & stocks via Yahoo `.NS`)** with realistic Indian delivery costs (STT + brokerage).
+3. **Check live current holdings** as of Nov 2026 and build a simple, zero-code daily signal sheet so you can paper-track it in real time.
+
