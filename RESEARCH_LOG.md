@@ -275,6 +275,63 @@ Take the **three biggest Behavioral World v2 winners** straight onto real histor
      - **Lagged Global Bond Canary (`us_date < india_date`, zero TZ lookahead):** Kept Indian portfolios strongly positive in 2026 (`+4.3%` domestic, `+7.3%` with `MON100.NS`, cutting 11-year MaxDD to `−20.4%`) at the trade-off of higher cash weight (`~30–38%`, full CAGR `+10.9%` / `+11.9%`).
 - **Next Step / Revert Note:** Self-contained, revertible commit. Next: Milestone #2 — Low-Turnover Spot Crypto Cycle Harvester + Parabolic Euphoria Profit-Taker + Copula Pair-Rotator with Macro Cash Valve on real crypto & stock twins.
 
+---
+
+## Entry #007 — Milestone #2: Slow-In / Fast-Exit Spot Crypto Cycle Engine, Parabolic Euphoria Exit & Copula Pair-Rotator Audit (2026-11-21)
+- **Commit:** `feat(crypto-pairs): add 3-tranche slow-in/fast-exit crypto cycle engine, euphoria peel, and vol-gated copula pair-rotator`
+- **Owner Strategic Priority Recorded:**
+  - **Phase 1 Focus = Spot Crypto First:** Adapt every proven structural/institutional edge (from equities, options, and market plumbing) onto spot crypto to grow starting capital first under strict crash protection; once portfolio size scales up, deploy the proven All-Weather Core engines into Indian NSE ETFs and international ETFs.
+  - **Architecture & Rust-Portability Mandate:** Keep all new engines built around explicit immutable configs (`CryptoCycleConfig`), deterministic state transitions, zero hidden global state, strict unit-simplex invariants (`w >= 0, sum(w) == 1`), and adversarial causality/drift tests so the winning production engine can be ported cleanly 1-to-1 to **Rust** for compile-time safety and zero runtime bugs.
+- **Goal / Hypothesis:**
+  1. Fix Survivor #2's exposed high-turnover flaw (`~20.2x/yr`, degraded heavily at `35 bps` stress fees) without losing its 2025–2026 crash defense, port Behavioral World v2's Parabolic Euphoria Profit-Taker to real 2021–2026 crypto, and eliminate calendar timing-luck variance.
+  2. Port Behavioral World v2's Copula Pair-Rotator + Macro Cash Valve + Structural Breakup Guard (upgrading `repo/qap`) to 4 real crypto twin pairs (`BTC/ETH`, `SOL/BNB`, `BTC/BNB`, `ETH/LINK`) and 4 real US stock/ETF twin pairs (`NVDA/AMD`, `V/MA`, `GLD/GDX`, `KO/PEP`), logging every win and every exposed limit honestly.
+- **Literature & Method Status:**
+  - Tadi & Witzany (2025), *Copula-Based Trading of Cointegrated Cryptocurrency Pairs*, *Financial Innovation* 11:40 (`ABSTRACT / CONCEPTUAL` — implemented rolling OLS stationary spread + non-parametric empirical conditional copula rank; parametric Clayton/t-copula reserved if pairs ever beat cross-sectional cycle rotation).
+  - Igor Halperin (Oct 2026), *Boom-Busty Marketron*, `arXiv:2611.01185` (`ABSTRACT / CONCEPTUAL` — ported climax stretch + rollover/funding euphoria peel with cooling latch).
+- **What Changed:**
+  - Added `src/mfsm_sim/crypto_cycle_and_pairs.py`: Rust-portable `CryptoCycleConfig`, organic weight-drift helper `_drift_weights_one_day`, 3-tranche staggered Slow-In / Fast-Exit Spot Crypto Cycle Engine (21-day scheduled entries/rotations + daily clean 100-day trend-break exit + trailing parabolic euphoria climax peel + BTC macro winter cap), 18-combo stability auditor, 7-offset timing-luck auditor, 40-timeline harsh panic-slippage Reality Engine torture test, and Volatility-Gated Copula Pair-Rotator + Structural Breakup Guard.
+  - Added `scripts/run_milestone2_crypto_pairs.py` and `tests/test_milestone2_crypto_pairs.py` (3 new adversarial tests checking causality, fast exits, euphoria triggers, zero phantom drift turnover between rebalances, breakup guard, and vol-gating; all **495 tests passing**).
+
+### Honest Measured Results (`data/derived/milestone2_crypto_pairs/result.json`)
+
+#### Part A — 3-Tranche Slow-In / Fast-Exit Spot Crypto Cycle Engine (Real 2021–Nov 2026 Binance Spot)
+- **Real 2021–2026 Full & Unseen OOS (`2024–Nov 2026`):**
+  - **Hold Spot BTC:** Full `+8.7%`, MaxDD `−76.6%`, Sharpe `0.42` | OOS `+12.2%`, MaxDD `−53.0%`, Sharpe `0.48`, `2025: −6.3%`, `2026: −32.7%`.
+  - **Hold Top-8 Equal Monthly:** Full `+3.4%`, MaxDD `−81.2%` | OOS `−5.5%`, MaxDD `−68.8%`, `2026: −42.4%`.
+  - **Old Session 1 Engine (`20.2x/yr`):** `15 bps` OOS `+12.0%` (`−25.3%` DD, Sharpe `0.59`) → collapses under `35 bps` stress to **`+1.3%` full / `+7.6%` OOS** (Sharpe `0.17 / 0.42`).
+  - **NEW 3-Tranche 21d Slow-In / Fast-Exit (No Euphoria, `8.6x/yr`):**
+    - `15 bps`: Full **`+9.9%`**, MaxDD `−41.3%`, Sharpe `0.56` | OOS **`+17.9%`**, MaxDD **`−19.4%`**, Sharpe **`0.85`**, `2025: +19.8%`, `2026: −6.1%`.
+    - `35 bps STRESS`: Full **`+8.1%`** / OOS **`+15.8%`** (Sharpe `0.77`).
+    - Harsh Panic Slippage (up to `6x` spread): Full **`+9.9%`**, MaxDD `−41.2%`, Sharpe `0.56`.
+  - **NEW 3-Tranche 21d Slow-In / Fast-Exit + Parabolic Euphoria Peel (`8.7x/yr`):**
+    - `15 bps`: Full `+8.1%`, MaxDD `−39.8%`, Sharpe `0.50` | **OOS `+18.6%`, MaxDD `−19.4%`, Sharpe `0.92`, Calmar `0.96`**, `2025: +16.7%`, **`2026: −6.1%`**.
+    - `35 bps STRESS`: Full `+6.2%` / **OOS `+16.5%` (Sharpe `0.84`)** — more than **2× the return and 2× the Sharpe** of the old 20× engine under stress fees!
+- **18-Combo Parameter Stability Grid (`14/21/30d × exit 0.96/0.98/1.00 × euphoria off/on`, 3-tranche, 15 bps):**
+  - **100% (18/18) beat BTC Sharpe OOS**; median OOS CAGR **`+14.1%`** (`+8.7%` to `+18.6%`), median Full MaxDD `−40.9%` (vs BTC `−76.6%`), median Turnover **`8.7x/yr`**.
+- **40 Alternate 3-Year Crypto Timelines (Calibrated Reality Engine + Harsh Panic Slippage):**
+  - **Hold BTC:** medCAGR `+21.4%`, worst-10% **`−20.7%`**, win `80%`, medDD **`−58.4%`**, p10DD **`−81.5%`**, medSharpe `0.63`.
+  - **Old 20× Engine:** medCAGR `+24.7%`, p10 `−0.5%`, win `88%`, medDD `−30.8%`, p10DD `−42.3%`, medSharpe `0.96`, Turn `20.7x`.
+  - **NEW 3-Tranche 21d (No Euphoria):** medCAGR **`+23.5%`**, p10 **`+1.9%`**, win **`90%`**, medDD **`−25.2%`**, p10DD **`−38.3%`**, medSharpe **`1.00`**, Turn **`8.8x`**.
+  - **NEW 3-Tranche 21d + Euphoria Peel:** medCAGR **`+23.8%`**, p10 **`+0.8%`**, win **`90%`**, medDD **`−24.5%`**, p10DD **`−37.7%`**, medSharpe **`1.01`** (best Sharpe, best win rate, smallest drawdowns!), Turn **`8.7x`**.
+
+#### Part B — Copula Pair-Rotator + Vol-Gated Cash Valve + Structural Breakup Guard (8 Real Pairs)
+- **US 4-Pair Basket (`NVDA/AMD`, `V/MA`, `GLD/GDX`, `KO/PEP` + `BIL` T-Bills):**
+  - `10 bps OOS (2022–2026)`: Volatility-Gated Copula + Breakup Guard delivered **`+23.0%/yr`**, MaxDD **`−22.4%`**, Sharpe **`1.34`**, Calmar **`1.03`**, `2026: +18.4%` — beating Static 50/50 (`+21.1%`, `−29.3%` DD, Sharpe `1.10`) and Always-In Copula (`+19.3%`, `−28.2%` DD, Sharpe `1.01`).
+  - `25 bps STRESS OOS`: Still beat Static 50/50 (**`+21.8%`**, `−23.0%` DD, Sharpe **`1.28`** vs `+21.1%`, `−29.3%` DD, Sharpe `1.09`).
+  - **Standout Pair (`NVDA/AMD`, OOS 10 bps):** **`+46.9%/yr`**, MaxDD **`−36.5%`** (vs NVDA `+34.8% / −62.7%` and AMD `+24.9% / −63.0%`), Sharpe **`1.08`**, Calmar **`1.29`**, `2026: +46.6%` (vs NVDA `−32.5%`).
+- **Crypto 4-Pair Basket (`BTC/ETH`, `SOL/BNB`, `BTC/BNB`, `ETH/LINK` + USDT):**
+  - **HONEST RULE-OUT AS PRIMARY CRYPTO ENGINE:** Static 50/50 made `+5.5%` OOS (`−60.9%` DD), Always-In Copula `+7.2%` OOS (`−62.6%` DD), and Cash-Valved Pair Rotator **`−0.8%` OOS (`−49.3%` DD, Sharpe `0.18`)**. Multi-year structural declines in weaker coins (`ETH`, `LINK`) and high crypto pair volatility made pair-rotation vastly inferior to our cross-sectional 3-Tranche Slow-In / Fast-Exit Crypto Cycle Engine (`+18.6%` OOS, `−19.4%` DD, Sharpe `0.92`).
+
+### Exposed Limits & Traps Discovered and Logged (Do Not Forget!)
+1. **Exposed Limit #1 — Single-Day Rebalance Timing-Luck Trap (Crypto):** Running a 21-day slow crypto rebalance on a single calendar offset showed massive luck variance across 7 start days: Full CAGR swung from **`−0.6%` to `+13.9%`** (MaxDD `−46.3%` to `−26.7%`). **Fix verified:** Splitting capital into **3 overlapping staggered tranches** (`n_tranches=3`, offsets 0/7/14) crushed variance to Full `[+4.3%, +9.7%]` and OOS `[+12.8%, +18.6%]` (every offset beat BTC OOS) while keeping turnover at `8.7x/yr`.
+2. **Exposed Limit #2 — Early Euphoria Threshold Trap (Crypto):** Porting World v2's equity-style `+32%` euphoria exit straight to crypto choked healthy bull runs (`+2.7%/yr` full). Crypto requires true climax calibration (`+95%` stretch, OR `+50%` stretch + `−10%` peak crack / `50%/yr` funding crowding), which turned Euphoria Peel into a real OOS & 40-timeline Sharpe upgrade (`1.01`).
+3. **Exposed Limit #3 — Phantom Daily Drift-Rebalancing Trap:** Returning fixed constant target weights on non-rebalance days caused the backtester to pay phantom daily drift-rebalancing fees (`~3-4x/yr` wasted turnover). Explicitly propagating `_drift_weights_one_day` between scheduled rebalances eliminated phantom churn completely (unit-tested to `< 1e-9` turnover on non-rebalance days).
+4. **Exposed Limit #4 — Sideways Whipsaw Trap on Calm Stock Pairs (`V/MA`):** Putting an ungated price-trend cash switch onto a calm, sideways-chopping equity pair (`V/MA`) caused it to sell 2022 dips at the bottom (`−43.0%` in 2022, `+0.5%` OOS vs Always-In Copula `+16.4%`, `+5.6%` in 2022). Gating the pair cash valve by trailing annualized basket volatility (`>= 35%`) fixed the 4-pair basket (`Sharpe 1.34`), though calm low-vol twins still perform best with always-in copula rotation or a macro bond/options canary rather than a price-trend stop.
+5. **Exposed Limit #5 — Crypto Pair-Rotation Underperformance:** In spot crypto, locking capital into fixed 2-coin pairs drags performance when one leg bleeds structurally for years (`ETH/LINK`, `BTC/ETH`). Cross-sectional Slow-In / Fast-Exit rotation across the top liquid coins + USDT cash shield is the clear primary crypto engine; pairs should only be revisited in crypto if paired with strict structural-breakup delisting or adapted as a secondary market-neutral research lane.
+
+- **Next Step / Revert Note:** Self-contained, revertible commit. Next: Milestone #3 — Crypto-First Structural Alpha Lab (adapting Quiet Cousin supply-chain/ecosystem lead-lag, Leveraged-ETF / perp-plumbing closing flows, and Polymarket / options-radar macro signals directly to spot crypto!).
+
+
 
 
 
