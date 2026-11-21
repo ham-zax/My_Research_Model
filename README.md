@@ -1,12 +1,41 @@
-# My Research Model
+# Market Feedback-State Model (MFSM)
 
-This repository contains the canonical specification and supporting foundations for the **Market Feedback-State Model (MFSM)**.
+MFSM is a Python market simulator and research project. Run it to generate synthetic selloffs, predict the payoff of buying or selling, and compare strategies on the same simulated events. The simulator generates its own data and runs locally without market data or API keys.
 
-MFSM is a research framework for diagnosing how a market's structural state changes the law governing its own response to future disturbances. Trends are one important state-transforming process, but the model also covers coordination runs, funding stress, collateral feedback, threshold failure, and propagation without requiring a prior trend.
+The research asks why two selloffs that look similar on a price chart can have different outcomes. The simulated market includes news that changes value, temporary liquidity shocks, and forced selling that can amplify a decline. The repository also contains the broader canonical framework for reasoning about funding stress, collateral feedback, and how the market's internal state changes its response to shocks.
 
-Its invariant question is:
+## Run the simulator
 
-> **How is the current structural state changing the system's response law for the next disturbance?**
+From the repository root, use `uv` to install the locked Python environment. These examples use Python 3.14 and a Bash shell.
+
+```bash
+uv sync --locked --python 3.14 --extra eval --extra test
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+
+# Compare flat, buy-the-dip, sell-the-dip, order-flow, and oracle strategies.
+uv run --locked --extra eval python scripts/run_mfsm_sim_edge.py \
+  --start 0 --count 12 --risk-control --output data/demo-baselines/result.json
+
+# Inspect buy/sell predictions and scenario probabilities for three episodes.
+uv run --locked --extra eval python scripts/benchmark_mfsm_sim_filter.py \
+  --seed-start 1 --seeds 3 --output data/demo-predictions
+
+uv run --locked --extra eval --extra test pytest -q
+```
+
+The comparison writes `data/demo-baselines/result.json`. Look under `all` for strategy results and paired comparisons, and under `by_scenario` for results by type of selloff. The prediction command writes `data/demo-predictions/benchmark.json`. Each entry in `decisions` includes the estimated buy and sell P&L, the scenario probabilities, and the chosen action (`1` buy, `-1` sell, `0` stay flat). Predictions use the simulated public tape available at the decision tick.
+
+Choose a fresh output directory each time. A range with no eligible selloff still produces a report with `"triggered": 0` and empty strategy summaries. Run either script with `--help` to see its arguments.
+
+[Simulator guide](./docs/simulator.md) covers training the gradient-boosting baseline, running your own simulation in Python, interpreting the outputs, and reproducing the historical comparison.
+
+## What the experiment found
+
+The 1,000-episode development comparison produced 757 eligible events. The SMC² model (S4) averaged **+0.26** simulated net P&L per eligible event, versus **+4.68** for gradient boosting (S5) and **+6.01** for an oracle that could see the simulated hidden state. S5 also performed better when used to screen out risky dip buys. This is a synthetic development result. The simulator is available to reproduce and extend, and real-market research is paused.
+
+## Résumé summary
+
+> Built a reproducible Python market simulator and evaluation harness with NumPy particle filtering and scikit-learn gradient boosting. Compared strategies on 1,000 matched synthetic episodes using fee-adjusted P&L, paired bootstrap intervals, and tail-loss metrics.
 
 ## Repository map
 
@@ -113,7 +142,7 @@ Run the synthetic examples and mathematical checks with:
 
 ```bash
 uv run --locked python scripts/run_mfsm_reference_economy.py
-uv run --locked pytest -q tests/test_reference_economy.py
+uv run --locked --extra test pytest -q tests/test_reference_economy.py
 ```
 
 ## How another LLM or research system should use this repository
@@ -211,9 +240,9 @@ The model should eventually be judged by whether these state descriptions improv
 
 beyond ordinary momentum, volatility, leverage, valuation, liquidity, credit, and network baselines, while remaining robust to alternative measurement specifications.
 
-## Current research phase
+## Future research
 
-The conceptual architecture is now in **pre-freeze / empirical-testing preparation mode**. Freeze sequence: (1) commit the current cleanup, (2) create immutable annotated tags such as `mfsm-v1.0` and `e001-v1.1`, and then (3) populate the Experiment 001 freeze manifest with the resolved commit SHAs, schema versions, freeze timestamp, and holdout-access record. Confirmatory work begins only after that manifest is complete. After the freeze, progress should come primarily from falsifiable implementations rather than additional conceptual variables.
+The simulator remains available for future experiments. The completed comparison is a development result. Any confirmatory simulator scoring requires a separately frozen protocol. The BTC experiment has its own [research protocol](./experiments/Experiment_001_Crypto_Liquidation_Response.md) and [freeze manifest](./experiments/Experiment_001_Freeze_Manifest.yaml).
 
 ## Change discipline
 

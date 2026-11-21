@@ -57,7 +57,7 @@ def test_declared_limit_reproduces_reference_economy_exactly(name):
 
 def totals(world: World) -> tuple[float, float]:
     accounts = [world.dealer, world.buyer, world.noise, world.dumper, world.trader,
-                *(h.account for h in world.holders)]
+                world.informed, *(h.account for h in world.holders)]
     return sum(a.cash for a in accounts), sum(a.units for a in accounts)
 
 
@@ -79,6 +79,17 @@ def test_same_seed_gives_identical_paths():
     episode = sample_episode(7)
     draws = draws_for(7, 120)
     assert run_episode(episode, draws) == run_episode(sample_episode(7), draws_for(7, 120))
+
+
+@pytest.mark.parametrize("seed", (0, 7, 23))
+def test_informed_share_zero_reproduces_pre_t1_path_bit_for_bit(seed):
+    episode = sample_episode(seed)
+    draws = draws_for(seed, 120)
+    legacy_law = replace(episode.law, informed_share=0.0, informed_speed=0.0)
+    off_law = replace(episode.law, informed_share=0.0, informed_speed=777.0)
+    _, legacy_records = run_episode(replace(episode, law=legacy_law), draws)
+    _, off_records = run_episode(replace(episode, law=off_law), draws)
+    assert off_records == legacy_records
 
 
 def test_zero_trader_orders_match_the_no_trader_path():
@@ -116,6 +127,90 @@ def test_news_is_permanent_and_liquidity_dump_leaves_value_unchanged():
     assert isclose(dump_record.public.mark, 100, rel_tol=2e-3)
 
 
+def test_informed_news_sell_volume_matches_similar_liquidity_impact():
+    base = Parameters(value=100, impact=0.001, inventory_limit=400, buyer_speed=0, delay=0)
+    world = World(value=100, anchor=100, dealer=Account(50_000, 150), buyer=Account(0, 0),
+                  holders=(), noise=Account(0, 0), dumper=Account(0, 40),
+                  trader=Account(0, 0), informed=Account(0, 200))
+    news = WorldLaw(base=base, reference_inventory=150, shock_tick=0, news_size=4,
+                    informed_share=0.8, informed_speed=600)
+    dump = WorldLaw(base=base, reference_inventory=150, shock_tick=0, dump_units=40)
+    _, news_record = step(world, news, Draws())
+    _, dump_record = step(world, dump, Draws())
+    news_sell = -news_record.public.signed_volume
+    dump_sell = -dump_record.public.signed_volume
+    news_impact = 1 - news_record.public.mark / 100
+    dump_impact = 1 - dump_record.public.mark / 100
+    assert news_sell > 0 and dump_sell > 0
+    assert 1 / 3 <= news_sell / dump_sell <= 3
+    assert 1 / 3 <= news_impact / dump_impact <= 3
+
+
+@pytest.mark.parametrize("share", (0.8, 1.0))
+def test_anchor_reserves_news_share_on_every_tick_without_fills(share):
+    base = Parameters(value=100, impact=0.001, inventory_limit=400, buyer_speed=0)
+    world = World(value=100, anchor=100, dealer=Account(50_000, 150), buyer=Account(0, 0),
+                  holders=(), noise=Account(0, 0), dumper=Account(0, 0), trader=Account(0, 0))
+    law = WorldLaw(base=base, reference_inventory=150, shock_tick=0, news_size=4,
+                   anchor_speed=0.5, informed_share=share, informed_speed=600)
+    expected_anchor = 100.0
+    for _ in range(6):
+        expected_anchor += 0.5 * (96 + share * 4 - expected_anchor)
+        world, record = step(world, law)
+        assert world.anchor == expected_anchor
+        assert world.value == 96
+        assert record.public.volume == 0
+
+
+@pytest.mark.parametrize("curve", ("exponential", "hyperbolic"))
+def test_news_share_reaches_value_through_sales_without_further_repricing(curve):
+    base = Parameters(value=100, impact=0.001, inventory_limit=400, buyer_speed=0,
+                      delay=0, impact_curve=curve)
+    world = World(value=100, anchor=100, dealer=Account(50_000, 150), buyer=Account(0, 0),
+                  holders=(), noise=Account(0, 0), dumper=Account(0, 0),
+                  trader=Account(0, 0), informed=Account(0, 200))
+    law = WorldLaw(base=base, reference_inventory=150, shock_tick=0, news_size=4,
+                   informed_share=0.8, informed_speed=600)
+    for _ in range(60):
+        world, record = step(world, law)
+        assert world.anchor == 99.2
+        assert record.public.signed_volume == -record.public.volume
+    assert world.informed.units < 200
+    assert isclose(record.public.mark, 96, rel_tol=1e-9)
+
+
+@pytest.mark.parametrize("news_size,shock_tick", ((0.0, 0), (4.0, None), (4.0, 100)))
+def test_news_seller_leaves_paths_unchanged_without_active_news(news_size, shock_tick):
+    episode = sample_episode(0)
+    law = replace(episode.law, news_size=news_size, shock_tick=shock_tick, dump_units=0,
+                  informed_share=0.8, informed_speed=600)
+    draws = draws_for(0, 30)
+    off = replace(episode, law=replace(law, informed_share=0))
+    assert run_episode(replace(episode, law=law), draws) == run_episode(off, draws)
+
+
+@pytest.mark.parametrize("constraint", ("seller_units", "dealer_room", "dealer_cash"))
+def test_informed_news_sales_respect_accounts_and_dealer_limits(constraint):
+    base = Parameters(value=100, impact=0.001, inventory_limit=400, buyer_speed=0)
+    world = World(value=100, anchor=100, dealer=Account(50_000, 150), buyer=Account(0, 0),
+                  holders=(), noise=Account(0, 0), dumper=Account(0, 0),
+                  trader=Account(0, 0), informed=Account(0, 200))
+    if constraint == "seller_units":
+        world = replace(world, informed=Account(0, 1))
+    elif constraint == "dealer_room":
+        base = replace(base, inventory_limit=153)
+    else:
+        world = replace(world, dealer=Account(20, 150))
+    law = WorldLaw(base=base, reference_inventory=150, shock_tick=0, news_size=4,
+                   informed_share=0.8, informed_speed=600)
+    after, record = step(world, law)
+    assert 0 < record.public.volume < 16
+    assert isclose(after.informed.units + record.public.volume, world.informed.units)
+    assert after.informed.units >= 0 and after.dealer.cash >= 0
+    assert after.dealer.units <= base.inventory_limit
+    assert all(isclose(a, b, rel_tol=1e-12) for a, b in zip(totals(world), totals(after)))
+
+
 def test_informed_trader_sells_back_above_value():
     base = Parameters(value=100, impact=0.001, inventory_limit=400, buyer_speed=300, delay=0)
     world = World(value=100, anchor=100, dealer=Account(50_000, 100), buyer=Account(0, 30),
@@ -127,6 +222,12 @@ def test_informed_trader_sells_back_above_value():
 
 
 def test_invalid_world_laws_are_rejected():
+    with pytest.raises(ValueError):
+        WorldLaw(base=BASELINE, informed_share=-0.01)
+    with pytest.raises(ValueError):
+        WorldLaw(base=BASELINE, informed_share=1.01)
+    with pytest.raises(ValueError):
+        WorldLaw(base=BASELINE, informed_speed=-1)
     with pytest.raises(ValueError):
         WorldLaw(base=BASELINE, anchor_speed=0)
     with pytest.raises(ValueError):

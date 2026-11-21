@@ -39,13 +39,17 @@ class WorldLaw:
     shock_tick: int | None = None
     news_size: float = 0.0
     dump_units: float = 0.0
+    informed_share: float = 0.0
+    informed_speed: float = 0.0
 
     def __post_init__(self):
         values = (self.value_volatility, self.anchor_speed,
                   self.reference_inventory, self.noise_scale,
-                  self.news_size, self.dump_units)
+                  self.news_size, self.dump_units, self.informed_speed)
         if any(not isfinite(x) or x < 0 for x in values):
             raise ValueError("world parameters must be finite and nonnegative")
+        if not isfinite(self.informed_share) or not 0 <= self.informed_share <= 1:
+            raise ValueError("informed share must lie in [0, 1]")
         if not 0 < self.anchor_speed <= 1:
             raise ValueError("anchor speed must lie in (0, 1]")
         if self.reference_inventory > self.base.inventory_limit:
@@ -82,6 +86,7 @@ class World:
     trader: Account
     signals: tuple[float, ...] = ()
     tick: int = 0
+    informed: Account = Account(0.0, 0.0)
 
 
 @dataclass(frozen=True)
@@ -232,8 +237,20 @@ def step(world: World, law: WorldLaw, draws: Draws = Draws(),
         if law.news_size >= value:
             raise ValueError("news size would make value nonpositive")
         value -= law.news_size
-    anchor = (value if law.anchor_speed == 1
-              else world.anchor + law.anchor_speed * (value - world.anchor))
+    news_active = (law.informed_share > 0 and law.news_size > 0
+                   and law.shock_tick is not None and world.tick >= law.shock_tick)
+    if news_active:
+        # Reserve the sales-mediated part of the news permanently in the quote
+        # target. Dealer inventory carries its price impact; later anchor
+        # updates must not absorb that part again. Other value changes still
+        # pass through the original anchor-speed rule.
+        anchor_target = value + law.informed_share * law.news_size
+        anchor = (anchor_target if law.anchor_speed == 1
+                  else world.anchor + law.anchor_speed * (anchor_target - world.anchor))
+    else:
+        # Preserve the pre-T1 expression exactly when informed selling is off.
+        anchor = (value if law.anchor_speed == 1
+                  else world.anchor + law.anchor_speed * (value - world.anchor))
     world = replace(world, value=value, anchor=anchor)
 
     volume = signed = 0.0
@@ -246,7 +263,18 @@ def step(world: World, law: WorldLaw, draws: Draws = Draws(),
         volume += dumped
         signed -= dumped
 
-    # 4. Outside trader, decided from the tape up to the previous tick.
+    # 4. Informed news seller. A share of the news jump reaches the tape through
+    # dealer-facing sales before the outside trader acts.
+    if news_active and law.informed_speed and world.informed.units:
+        overpricing = max(0.0, mark(world, law) / world.value - 1)
+        desired = law.informed_share * law.informed_speed * overpricing
+        world, informed, informed_sale, _ = _sell_to_dealer(
+            world, law, world.informed, desired)
+        world = replace(world, informed=informed)
+        volume += informed_sale
+        signed -= informed_sale
+
+    # 5. Outside trader, decided from the tape up to the previous tick.
     traded = 0.0
     if trader_order > 0:
         world, trader, traded, _ = _buy_from_dealer(world, law, world.trader, trader_order)
@@ -258,7 +286,7 @@ def step(world: World, law: WorldLaw, draws: Draws = Draws(),
         volume += abs(traded)
         signed += traded
 
-    # 5. Delayed informed trader (MFSM-RE-1 steps 2-3). It buys below value
+    # 6. Delayed informed trader (MFSM-RE-1 steps 2-3). It buys below value
     # and, outside the RE-1 limit, sells inventory it holds above value.
     signal = _dislocation(world, law, mark(world, law))
     desired = base.buyer_speed * _delayed_signal(world, law, signal)
@@ -271,7 +299,7 @@ def step(world: World, law: WorldLaw, draws: Draws = Draws(),
     volume += abs(bought)
     signed += bought
 
-    # 6. Two-sided noise flow.
+    # 7. Two-sided noise flow.
     noise_trade = 0.0
     order = law.noise_scale * draws.noise_order
     if order > 0:
@@ -284,7 +312,7 @@ def step(world: World, law: WorldLaw, draws: Draws = Draws(),
         volume += abs(noise_trade)
         signed += noise_trade
 
-    # 7. Holder margin processing in fixed index order (MFSM-RE-1 steps 4-6).
+    # 8. Holder margin processing in fixed index order (MFSM-RE-1 steps 4-6).
     updated = []
     sales = []
     for holder in world.holders:
@@ -313,7 +341,7 @@ def step(world: World, law: WorldLaw, draws: Draws = Draws(),
             holder = replace(holder, breach_ticks=breach, mode=mode)
         updated.append(holder)
 
-    # 8. Publish, remember the start-of-buyer dislocation, advance.
+    # 9. Publish, remember the start-of-buyer dislocation, advance.
     history = (world.signals + (signal,))[-base.delay:] if base.delay else ()
     world = replace(world, holders=tuple(updated), signals=history, tick=world.tick + 1)
     after = mark(world, law)

@@ -5,7 +5,8 @@ scenario, the other draws per-tick value and noise shocks. Strategies never see
 either stream; they receive public rows only.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from math import floor, isfinite
 from random import Random
 from typing import Callable
 
@@ -41,6 +42,8 @@ class Priors:
     value_volatility: tuple[float, float] = (0.0002, 0.001)
     anchor_speed: tuple[float, float] = (0.15, 1.0)
     noise_scale: tuple[float, float] = (0.5, 2.0)
+    informed_share: tuple[float, float] = (0.3, 0.9)
+    informed_speed: tuple[float, float] = (200.0, 800.0)
     news_size: dict = field(default_factory=lambda: {
         "NEWS": (3.0, 6.0), "NEWS_CASCADE": (1.5, 3.0),
         "LIQUIDITY": (0.0, 0.0), "NULL": (0.0, 0.0)})
@@ -63,14 +66,64 @@ class Episode:
     hidden: dict
 
 
-def _uniform(rng: Random, bounds) -> float:
+class _CoordinateRandom:
+    """One coordinate per parameter draw, including fixed bounds."""
+
+    def __init__(self, coordinates: tuple[float, ...]):
+        self._coordinates = iter(coordinates)
+
+    def uniform(self, low: float, high: float) -> float:
+        return low + (high - low) * next(self._coordinates)
+
+    def randint(self, low: int, high: int) -> int:
+        return low + floor(next(self._coordinates) * (high - low + 1))
+
+
+def prior_coordinate_count(priors: Priors) -> int:
+    """Fourteen scalar draws plus units and margin distance for each holder."""
+    if type(priors.holder_count) is not int or priors.holder_count < 0:
+        raise ValueError("holder count must be a nonnegative integer")
+    return 14 + 2 * priors.holder_count
+
+
+def episode_from_coordinates(scenario: str, coordinates: tuple[float, ...],
+                             priors: Priors) -> Episode:
+    """Decode the declared conditional prior, independent of any traded seed.
+
+    Order: impact, buyer speed, buyer delay, holder deadline, value volatility,
+    anchor speed, noise scale, shock tick, news size, dump units; then each
+    holder's units and margin distance; dealer cash, buyer cash, informed share,
+    informed speed. Fixed bounds keep their slots. Scenario is chosen separately.
+    The returned episode's constant seed zero is an internal placeholder.
+    """
+    if scenario not in SCENARIOS:
+        raise ValueError("unknown prior scenario")
+    if len(coordinates) != prior_coordinate_count(priors):
+        raise ValueError("coordinates must have the exact prior coordinate count")
+    try:
+        valid = all(isfinite(u) and 0 <= u < 1 for u in coordinates)
+    except (TypeError, OverflowError):
+        valid = False
+    if not valid:
+        raise ValueError("prior coordinates must be finite and lie in [0, 1)")
+    return _build_episode(0, scenario, _CoordinateRandom(coordinates), priors)
+
+
+def _uniform(rng: Random | _CoordinateRandom, bounds) -> float:
     low, high = bounds
-    return low if low == high else rng.uniform(low, high)
+    if low == high and not isinstance(rng, _CoordinateRandom):
+        return low
+    return rng.uniform(low, high)
 
 
 def sample_episode(seed: int, priors: Priors = Priors()) -> Episode:
     rng = Random(f"mfsm-sim-1/structure/{seed}")
     scenario = rng.choices(SCENARIOS, weights=priors.scenario_weights)[0]
+    return _build_episode(seed, scenario, rng, priors)
+
+
+def _build_episode(seed: int, scenario: str, rng: Random | _CoordinateRandom,
+                   priors: Priors) -> Episode:
     base = Parameters(
         value=priors.initial_value,
         impact=_uniform(rng, priors.impact),
@@ -111,13 +164,21 @@ def sample_episode(seed: int, priors: Priors = Priors()) -> Episode:
         dumper=Account(0.0, law.dump_units),
         trader=Account(priors.trader_cash, priors.trader_units),
     )
+    # T1 draws are deliberately appended after every pre-T1 structure draw so
+    # informed_share=0 can reproduce the old seeded paths bit for bit.
+    law = replace(law,
+                  informed_share=_uniform(rng, priors.informed_share),
+                  informed_speed=_uniform(rng, priors.informed_speed))
+    world = replace(world, informed=Account(0.0, 200.0))
     hidden = {"scenario": scenario, "margin_distances": tuple(distances),
               "impact": base.impact, "buyer_speed": base.buyer_speed,
               "buyer_delay": base.delay, "holder_deadline": base.deadline,
               "anchor_speed": law.anchor_speed, "news_size": law.news_size,
               "dump_units": law.dump_units, "shock_tick": law.shock_tick,
               "noise_scale": law.noise_scale,
-              "value_volatility": law.value_volatility}
+              "value_volatility": law.value_volatility,
+              "informed_share": law.informed_share,
+              "informed_speed": law.informed_speed}
     return Episode(seed, scenario, law, world, hidden)
 
 

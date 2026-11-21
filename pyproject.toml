@@ -15,6 +15,7 @@ collect = [
     "websockets==17.0.1",
 ]
 eval = [
+    "numpy>=2.4.6",
     "scikit-learn==1.8.0",
 ]
 

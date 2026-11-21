@@ -3,8 +3,13 @@
 Version: `MFSM-SIM-EDGE-IMPL-1`
 Date: 2026-09-27
 Branch: work directly on `main`. Do not create feature branches.
-Orchestrator: the owner's primary Claude session reviews every task before the
+Orchestrator: the owner's active primary coding session reviews every task before the
 next one starts.
+
+Progress: T1–T4 accepted on 2026-10-02; T5 diversity revision implemented and
+runtime gate passed on 2026-10-02, but broad-prior inference remains weak and
+T5 is not accepted. Updated development numbers
+and implementation choices are in the simulated edge plan's progress log.
 
 The *why* is in [the research direction](mfsm_research_direction_2026-09-27.md)
 and [the simulated edge plan](mfsm_sim_edge_plan.md). This document is the *how*:
@@ -66,7 +71,8 @@ whole of section 0 before touching code.
     at hand-off;
   - scikit-learn is an optional extra, so run with
     `uv run --locked --extra eval python ...`;
-  - never `pip install`. If NumPy is approved (T5), add it with `uv add numpy`.
+  - never `pip install`. T5's authorized optimization uses NumPy in the
+    optional evaluation extra, managed with `uv add --optional eval numpy`.
 - `data/` is git-ignored. Write development outputs to
   `data/derived/mfsm_sim_edge_dev_<nnnn>/`, and never overwrite an existing
   directory.
@@ -78,10 +84,12 @@ whole of section 0 before touching code.
 
 | File | What it holds |
 |---|---|
-| `src/mfsm_sim/world.py` | `WorldLaw`, `World`, `Holder`, `Draws`, `PublicRow`, `TickRecord`, `mark()`, `step(world, law, draws, trader_order)`. Transition order is documented in `step`: default checks → value/anchor → shock (news, dump) → outside trader → delayed informed trader → noise → holders → publish. |
+| `src/mfsm_sim/world.py` | `WorldLaw`, `World`, `Holder`, `Draws`, `PublicRow`, `TickRecord`, `mark()`, `step(world, law, draws, trader_order)`. Transition order is documented in `step`: default checks → value/news/anchor → dump → informed news seller → outside trader → delayed informed trader → noise → holders → publish. |
 | `src/mfsm_sim/scenarios.py` | `Priors` (development priors), `sample_episode(seed)`, `draws_for(seed, ticks)`, `run_episode`. Two RNG streams per seed: `mfsm-sim-1/structure/{seed}` and `mfsm-sim-1/draws/{seed}`. **Adding a random draw to the structure stream changes every later draw for every seed**, so append new draws at the end of `sample_episode` and note it in the progress log. |
 | `src/mfsm_sim/harness.py` | `TradeSpec`, `crossed`, `execute_trade` (enter, hold `horizon`, unwind; cash P&L after fees), `OracleStrategy` (Monte Carlo over future noise with the true state), `run_paired_episode` (shared prefix, common random numbers). |
 | `src/mfsm_sim/strategies.py` | `tape_features`, S0 `Flat`, S1 `BuyDip`, S2 `SellDip`, S3 `FlowRule`. |
+| `src/mfsm_sim/learning.py` | Causal training-row capture, separate buy/sell regressors, fitted-model provenance and action selection for S5. |
+| `scripts/train_mfsm_sim_flexible.py` | Development-only fitting and selection over 12 declared configurations; saved model and training report. |
 | `scripts/run_mfsm_sim_edge.py` | Development batch runner with paired bootstrap intervals. |
 | `tests/test_sim_world.py`, `tests/test_sim_harness.py` | Invariants: RE-1 reduction, conservation, determinism, tape isolation, P&L accounting. |
 
@@ -89,11 +97,11 @@ Key facts:
 - P&L unit: currency per episode for `TradeSpec.size = 5` units
   (about $500 notional) with 5 bps per leg.
 - The trader's own orders move the market; that is intended.
-- The informed trader in step 5 is *two-sided* (it sells above value). This was
+- The delayed informed trader is *two-sided* (it sells above value). This was
   added to stop permanent overshoot and is documented in the plan's progress
   log.
 
-### 0.5 Baseline numbers to compare against (development seeds 0–999)
+### 0.5 Pre-T1 baseline numbers (development seeds 0–999)
 
 | Strategy | Mean P&L | 95% paired interval vs flat |
 |---|---:|---|
@@ -104,6 +112,8 @@ Key facts:
 
 These were 799 triggered episodes, and the run took about 85 s. If your
 unchanged-code rerun differs, stop and report: something is nondeterministic.
+After accepted T1, use the corrected `mfsm_sim_edge_dev_0003` numbers in the
+simulated edge plan's progress log for unchanged-behavior comparisons.
 
 ### 0.6 Known traps
 
@@ -256,18 +266,46 @@ worst episode against plain S1.
   its own `World`.
 - **Initialization:** the filter does not know the pre-shock history of the
   hidden state. Start particles at tick 0 from prior draws and run them through
-  the observed tape with their own noise draws (bootstrap filter).
+  the observed tape with their own noise draws. The authorized revision uses
+  scenario-stratified SMC², with N structural draws and M bootstrap state
+  particles inside each structure. Scenario stratification is corrected by prior mass divided
+  by the number of candidates in that stratum; it does not equalize posterior
+  scenario weights.
 - **Weighting:** Gaussian likelihood of each observed `PublicRow` given the
   particle's own published row, with declared bands (development defaults: mark
-  0.05% relative, volume 1.0 unit, signed volume 1.0 unit). Resample
-  systematically when the effective sample size falls below N/2.
+  0.05% relative, volume 1.0 unit, signed volume 1.0 unit). Accumulate each
+  structure's incremental log evidence from its weighted inner likelihood
+  mean. Preserve accumulated scenario evidence separately from conditional
+  structure weights. Resample state particles within each structure when
+  inner ESS falls below M/2. At 20-tick checkpoints and the decision tick,
+  resample complete structure/filter records within a scenario if conditional
+  weight ESS or grouped structural ESS falls below half its population.
+- **Structure moves:** one reflected Gaussian move (scale 0.05) on a uniformly
+  chosen nonconstant prior coordinate per resampled structure. Replay the full
+  observed prefix. Retain its Gaussian/uniform auxiliary history with probability
+  0.75 or redraw it independently with probability 0.25; the auxiliary schema
+  is fixed by tick and inner-particle slot, including unused resampling uniforms.
+  Accept by the proposed/stored full-prefix likelihood-estimate ratio. Prior and
+  proposal terms cancel under these prior-reversible kernels. Rejection retains
+  the structure, auxiliaries, cloud and estimate together; acceptance replaces
+  them together. Scenario evidence never resets during resampling or moves.
+  Future auxiliary extensions are independent across clones. No weight floors
+  or likelihood-band changes manufacture diversity.
 - **Decision:** at the decision tick, for each surviving particle and each
   action in {buy, sell}, run `execute_trade` over K fresh future draws.
   Expected P&L is the weighted mean. Act if the best exceeds the declared margin.
-  Report `not_identified` (act flat) if the weighted probability that buying
+  Report structural ESS and maximum structure weight separately from candidate
+  count and state ESS, plus weighted parameter means/spreads. Exactly inactive
+  controls (for example informed selling with no news) are grouped together so
+  irrelevant parameter moves cannot inflate structural ESS. Many retained candidates with structural ESS near one
+  do not establish successful inference. Report `not_identified` (act flat) if
+  the weighted probability that buying
   beats selling lies in `[0.35, 0.65]`.
 - **Budget:** N particles and K rollouts are tuning parameters within the
-  12-configuration budget. Start with N = 200 and K = 4.
+  12-configuration budget. Start with N = 200, M = 8 and K = 4; M integrates
+  process noise and is an explicit additional compute allocation, not eight
+  times as many independent structures. The revision benchmarks are method
+  diagnostics, not a selection exercise or a larger tuning budget.
 
 **Performance.** Pure Python first. Measure the time per decision on 50
 development episodes. If a 1,000-episode run is projected above about 30
@@ -284,6 +322,118 @@ minutes, stop: **orchestrator decision** on NumPy vectorization or a smaller N.
 
 **Acceptance.** Section 0.5 table with S4 and S5 rows, paired intervals S4–S3,
 S4–S5 and S4–S6, and the capture ratio S4/S6.
+
+**Development hand-off, 2026-10-02 (T5 not accepted).**
+
+- `src/mfsm_sim/filter.py` implements `FilterConfig`, `ParticleFilter` and
+  public-only `MFSMTrader`. Every decision starts its own prior particles at
+  tick zero, advances through the complete public tape, weights in log space
+  and systematically resamples. Future draws are fresh per particle/rollout
+  and shared within the buy/sell pair. Diagnostics expose ESS before and after
+  resampling, structural diversity, expected P&L and `not_identified`.
+- Controlled tests recover NEWS with posterior mass at least 0.8 with informed
+  selling both off and on. Identical observed tapes with opposite profitable
+  actions preserve equal weights and return flat/`not_identified`. The full
+  suite passed **364 tests**. These tests do not validate the broad-prior
+  inference procedure on typical development episodes.
+- The required benchmark ran seeds **0–49**, N = 200, K = 4, the declared bands
+  and margin zero. It used one untuned configuration. Output:
+  `data/derived/mfsm_sim_edge_dev_0006/benchmark.json`.
+
+  | Measurement | Result |
+  |---|---:|
+  | Episodes / triggered | 50 / 36 |
+  | Total runtime | 259.35 s |
+  | Mean time per decision | 7.18 s |
+  | Projected 1,000-episode runtime | 5,186.94 s = 86.4 min |
+  | Runtime gate | 30 min; exceeded |
+  | Unique initial structures at decision | 1 in all 36 triggered episodes |
+  | `not_identified` decisions | 5 / 36 |
+
+  A separate diagnostic comparison of the saved scenario posteriors against
+  `sample_episode(seed).scenario` for those same 36 seeds matched only **11**.
+  Truth was used only for evaluation and was never passed to the trader.
+  A singleton particle ancestry cannot establish that the hidden structure was
+  identified; the small controlled tests do not resolve this collapse problem.
+- Exact commands:
+
+  ```bash
+  OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval pytest -q
+  OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval python scripts/benchmark_mfsm_sim_filter.py --output data/derived/mfsm_sim_edge_dev_0006
+  ```
+
+  The output directory is preserved; choose a fresh name for a repeat.
+- **Original recommendation:** retain or rejuvenate structural
+  candidates before runtime optimization. Reducing N alone risks worsening
+  diversity, while speeding up the existing procedure would not address its
+  collapsed approximation. No larger S4 batch or tuning was run after this
+  gate, no dependencies were added, and T6 remains unopened.
+
+**Authorized revision, 2026-10-02.** Hamza selected “Revise the filter to
+preserve structural diversity, then optimize.” The revised nested method
+uses [SMC²'s nested filtering and rejuvenation approach](https://arxiv.org/abs/1101.1528).
+The retained-bank nested baseline passes exact finite-posterior recoverability,
+unequal-prior ambiguity and within-structure resampling regressions. Its
+five-episode pilot (`mfsm_sim_edge_dev_0007`) projected 13.4 minutes per 1,000
+episodes, but structural ESS remained near one. Retaining dormant candidates
+alone was therefore insufficient. The SMC² refinement adds local prior-coordinate
+moves; `sample_episode` and `draws_for` passed an exact before/after audit over
+32 development seeds and three prior configurations (96 episode comparisons).
+Kernel checks cover exact replay, retained rejected clouds/evidence, unchanged
+scenario normalizers, independent clone extensions and detailed balance on an
+enumerable extended target. Runtime optimization is confined
+to a separate NumPy backend verified against the scalar world and trade
+accounting. A repeat must report effective structural diversity; retaining
+zero-weight candidates alone is not acceptance evidence. T6 remains unopened.
+
+**Revised development result, 2026-10-02 (T5 still not accepted).**
+
+The final 50-episode benchmark uses seeds **0–49**, N = 200, M = 8, K = 4,
+the unchanged observation bands and margin zero. It includes the stricter
+grouping of exactly inactive controls. Output:
+`data/derived/mfsm_sim_edge_dev_0010/benchmark.json`. Earlier prototypes and
+benchmarks `0006`–`0009` are preserved and are not the final result.
+
+| Measurement | Revised result |
+|---|---:|
+| Episodes / triggered | 50 / 36 |
+| Total runtime | 77.63 s |
+| Mean decision time | 2.14 s |
+| Projected 1,000-episode runtime | 1,552.58 s = 25.9 min |
+| Runtime gate | 30 min; passed on this benchmark projection |
+| Structural ESS, mean / median | 6.64 / 5.32 |
+| Structural ESS, minimum / maximum | 3.10 / 26.60 |
+| Decisions with structural ESS below 2 | 0 / 36 |
+| Mean maximum structure mass | 0.409 |
+| Highest-mass scenario matches truth | 12 / 36 |
+| `not_identified` decisions | 0 / 36 |
+| Sell / flat / buy decisions | 18 / 8 / 10 |
+
+There were 18,921 accepted moves that changed a non-grouped structural
+parameter. Retained-auxiliary proposals accepted 20,923 / 23,608 (88.6%);
+fresh-auxiliary proposals accepted 497 / 7,192 (6.9%). Mean retained ancestry
+was only four, one surviving initial lineage per scenario. Local proposals
+therefore restore weighted structural alternatives, but their descendants
+are correlated; the reported ESS is not a count of independent posterior
+draws. Poor auxiliary refresh acceptance and weak scenario recovery leave
+likelihood-estimator stability and mixing unresolved. Scenario truth is used
+only after the public decision for evaluation.
+
+The full suite passed **426 tests**, including complete scalar/NumPy state
+and trade comparisons, exact replay and finite-target balance. Scalar world,
+harness and nested inference also ran with NumPy imports deliberately blocked.
+NumPy is an explicit optional evaluation dependency; the lockfile is updated.
+
+```bash
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval pytest -q
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval python scripts/benchmark_mfsm_sim_filter.py --output data/derived/mfsm_sim_edge_dev_0010
+```
+
+This completes the authorized diversity revision and runtime optimization.
+It does **not** establish reliable broad-prior identification or complete T5's
+acceptance table. No equal-budget S4 tuning/scoring, S4–S5 paired acceptance
+comparison, frozen protocol, held-out run, or commit was performed. Those
+steps remain pending; speed and retained diversity alone do not justify T6.
 
 ### T6 — Freeze and score `mfsm_sim_edge_001` (orchestrator-gated)
 
