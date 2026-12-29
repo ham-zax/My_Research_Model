@@ -9,6 +9,7 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, replace
 import hashlib
+from functools import lru_cache
 from itertools import product
 import json
 from multiprocessing import get_context
@@ -294,9 +295,62 @@ def walk_forward(lab, returns: dict, *, fit_years=5, calibration_years=2, shortl
     return report
 
 
+@lru_cache(maxsize=7)
+def _signs(k):
+    return 1. - 2*((np.arange(1 << k)[:, None] >> np.arange(k)) & 1)
+
+
+def _sign_check(x, block):
+    """Enumerate shared sign flips of long contiguous blocks, including the observed signs.
+
+    Exact under independent, jointly sign-symmetric block totals. A sensitivity
+    check, not a guarantee for arbitrary dependence or skew. Shared flips preserve
+    correlation between trials. Studentizing by the norm is invariant to flips.
+    """
+    k = min(14, x.shape[1] // block)
+    if k < 8:
+        return np.ones(len(x)), np.ones(len(x)), k
+    single, family = np.zeros((2, len(x)))
+    # Two origins protect against a single burst split across a boundary.
+    # If lag-one dependence exceeds three white-noise standard errors, also
+    # check separated block interiors. This is a diagnostic, not a promise
+    # that a gap removes every form of serial dependence.
+    centered = x - x.mean(axis=1, keepdims=True)
+    rho = (centered[:, 1:]*centered[:, :-1]).sum(axis=1) / np.maximum(
+        (centered**2).sum(axis=1), 1e-30)
+    persistent = rho > 3/np.sqrt(x.shape[1])
+    for offset in (0, x.shape[1] // (2*k), None):
+        if offset is None:
+            if not persistent.any():
+                break
+            chunks = [c[:, c.shape[1]//4 : c.shape[1]-c.shape[1]//4]
+                      for c in np.array_split(x, k, axis=1)]
+        else:
+            chunks = np.array_split(np.roll(x, offset, axis=1), k, axis=1)
+        totals = np.stack([chunk.sum(axis=1) for chunk in chunks])
+        totals /= np.maximum(np.linalg.norm(totals, axis=0), 1e-15)
+        # Batch trials so a large search never needs a 2**k by trials matrix.
+        maxima = np.full(1 << k, -np.inf)
+        thresholds = totals.sum(axis=0) - 1e-12
+        if offset is None:
+            thresholds[~persistent] = np.inf
+        for i in range(0, len(x), 64):
+            ix = slice(i, i+64)
+            scores = _signs(k) @ totals[:, ix]
+            maxima = np.maximum(maxima, scores.max(axis=1))
+            single[ix] = np.maximum(single[ix], (scores >= thresholds[ix]).mean(axis=0))
+        p = 1 - np.searchsorted(np.sort(maxima), thresholds) / len(maxima)
+        family = np.maximum(family, p)
+    return single, family, k
+
+
 def family_test(strategies, matched, chosen: int, *, block=63, draws=1999, seed=0, annualization=YEAR) -> dict:
-    """Paired circular block bootstrap of daily gain over each trial's own matched mix."""
+    """Require agreement between paired bootstrap and long-block sign tests."""
+    if np.shape(strategies) != np.shape(matched) or block < 1 or draws < 1:
+        raise ValueError("invalid paired inputs or resampling settings")
     x = np.asarray(strategies) - np.asarray(matched)
+    if x.ndim != 2 or not np.isfinite(x).all() or not 0 <= chosen < len(x):
+        raise ValueError("expected finite aligned trial returns and a valid choice")
     n = x.shape[1]
     if n < 2 * block:
         raise ValueError("need at least two blocks")
@@ -309,17 +363,31 @@ def family_test(strategies, matched, chosen: int, *, block=63, draws=1999, seed=
     sums = (total[:, block:] - total[:, :-block])[:, :n] / block
     se = np.maximum(sums.std(axis=1, ddof=1) / blocks**.5, 1e-15)
     boot, null = np.empty((2, draws, len(x)))
-    for i in range(draws):
-        part = sums[:, rng.integers(n, size=blocks)]
-        boot[i] = part.mean(axis=1)
-        null[i] = (boot[i] - mean) / np.maximum(part.std(axis=1, ddof=1) / blocks**.5, 1e-15)
+    # Bound scratch memory and preserve the original sequence of random indices.
+    batch = max(1, min(draws, 500_000 // (blocks * len(x))))
+    for i in range(0, draws, batch):
+        end = min(i+batch, draws)
+        part = sums[:, rng.integers(n, size=(end-i, blocks))]
+        boot[i:end] = part.mean(axis=2).T
+        null[i:end] = (boot[i:end] - mean) / np.maximum(
+            part.std(axis=2, ddof=1).T / blocks**.5, 1e-15)
     t = mean / se
+    sign_p, sign_family, k = _sign_check(x, block)
+    bootstrap = (1 + (null >= t).sum(axis=0)) / (draws + 1)
+    joint = (1 + (null.max(axis=1, keepdims=True) >= t).sum(axis=0)) / (draws + 1)
+    # A flat spread has no estimable sampling variance. Do not turn a
+    # denominator floor (including rounding dust) into evidence of skill.
+    invalid = sums.std(axis=1) <= 1e-14
+    single = np.where(invalid, 1., np.maximum(bootstrap, sign_p))
+    family = np.where(invalid, 1., np.maximum(joint, sign_family))
     return {
         "trials": len(x), "annual_gain": float(mean[chosen] * annualization),
         "interval_95": (np.quantile(boot[:, chosen], [.025, .975]) * annualization).tolist(),
-        "single_p": float((1 + (null[:, chosen] >= t[chosen]).sum()) / (draws + 1)),
-        "family_p": float((1 + (null.max(axis=1) >= t[chosen]).sum()) / (draws + 1)),
-        "best_trial_family_p": float((1 + (null.max(axis=1) >= t.max()).sum()) / (draws + 1)),
+        "bootstrap_best_p": float(joint.min()),
+        "bootstrap_family_p": float(joint[chosen]), "sign_family_p": float(sign_family[chosen]),
+        "sign_blocks": k, "insufficient_history": k < 8, "flat_spread": bool(invalid[chosen]),
+        "single_p": float(single[chosen]), "family_p": float(family[chosen]),
+        "best_trial_family_p": float(family.min()),
     }
 
 
