@@ -1,5 +1,5 @@
-"""Cash-funded replay of unadjusted spot bars. No market-data access."""
-from dataclasses import dataclass
+"""Cash-funded replay of spot bars and total-return fund units. No market-data access."""
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -13,6 +13,29 @@ class SpotUniverse:
     panel: SpotMarketPanel
     observed: np.ndarray  # A quote exists. Missing quotes are mark-only, never fills.
     settlement: np.ndarray  # Cash per unit at terminal open, NaN on ordinary days.
+
+
+def fund_universe(panel: SpotMarketPanel) -> SpotUniverse:
+    """Express raw fund bars as reinvested units, anchored to first-day prices.
+
+    Adjust prices and share volume inversely. The ledger then earns the total
+    return without treating distributions as losses or fabricating liquidity.
+    """
+    panel.returns()
+    for field in ("open", "raw_close", "high", "low", "volume"):
+        a = getattr(panel, field)
+        if a.shape != panel.close.shape or not np.isfinite(a).all() or np.any(a < 0):
+            raise ValueError(f"invalid fund {field}")
+    if np.any(panel.raw_close == 0) or np.any(panel.open == 0):
+        raise ValueError("fund quotes must be positive")
+    basis = panel.close / panel.raw_close
+    factor = basis / basis[0]
+    close = panel.raw_close * factor
+    observed = panel.observed if panel.observed is not None else np.ones(close.shape, bool)
+    units = replace(panel, open=panel.open * factor, high=panel.high * factor,
+                    low=panel.low * factor, close=close, raw_close=close,
+                    volume=panel.volume / factor, observed=observed)
+    return SpotUniverse(units, observed, np.full(close.shape, np.nan))
 
 
 def build_spot_universe(
@@ -149,6 +172,7 @@ def run_spot_replay(
     participation: float, delay: int = 1, open_depth: np.ndarray | None = None,
     friction: FrictionConfig = FrictionConfig(),
     exit_limits: ExitLimits | None = None,
+    trading_days_per_year: int = 365,
 ) -> SpotLedger:
     """Fill close targets at a later open. Unfilled amounts expire at that open.
 
@@ -157,6 +181,8 @@ def run_spot_replay(
     Missing quotes freeze inventory. Supply explicit settlements for permanent loss.
     """
     p = universe.panel
+    if trading_days_per_year <= 0:
+        raise ValueError("trading_days_per_year must be positive")
     _validate_spot_inputs("replay", p, targets, None)
     n, m = p.close.shape
     if targets.shape[1] != m + 1 or np.any(targets < 0):
@@ -240,7 +266,7 @@ def run_spot_replay(
     alive = equity[:-1] > 0
     daily[1:][alive] = equity[1:][alive] / equity[:-1][alive] - 1
     reserve = np.divide(cash, equity, out=np.zeros(n), where=equity > 0)
-    metrics = compute_metrics(p.dates[1:], daily[1:], turnover[1:], reserve[1:], 365)
+    metrics = compute_metrics(p.dates[1:], daily[1:], turnover[1:], reserve[1:], trading_days_per_year)
     stale = (units * p.close * ~universe.observed).sum(axis=1)
     metrics["stale_end_value"] = float(stale[-1])
     book = SpotLedger(p.dates, initial_cash, requested, fills, fees, units, cash, equity,
