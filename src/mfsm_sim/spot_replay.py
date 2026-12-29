@@ -175,8 +175,13 @@ def run_spot_replay(
     friction: FrictionConfig = FrictionConfig(),
     exit_limits: ExitLimits | None = None,
     trading_days_per_year: int = 365,
+    retry_schedule: np.ndarray | None = None,
 ) -> SpotLedger:
-    """Fill close targets at a later open. Unfilled amounts expire at that open.
+    """Fill close targets at a later open. By default unfilled amounts expire.
+
+    For one asset, retry_schedule marks decision closes. Revisit a capacity-
+    limited target at subsequent opens until filled or superseded. Fees alone
+    do not trigger retries. Missing signal quotes cannot issue new orders.
 
     Targets end with an explicit cash column. Capacity in units is bounded by a
     fraction of the prior bar's volume and optional opening depth (zero = halt).
@@ -187,6 +192,12 @@ def run_spot_replay(
         raise ValueError("trading_days_per_year must be positive")
     _validate_spot_inputs("replay", p, targets, None)
     n, m = p.close.shape
+    if retry_schedule is not None and (
+        retry_schedule.shape != (n,) or retry_schedule.dtype != bool or m != 1
+        or exit_limits is not None or np.isfinite(universe.settlement).any()
+    ):
+        raise ValueError("retry schedule requires one unterminated asset and a boolean calendar")
+    pending = None
     if targets.shape[1] != m + 1 or np.any(targets < 0):
         raise ValueError("require nonnegative spot targets plus cash")
     if not np.isfinite(initial_cash) or initial_cash <= 0 or not 0 < participation <= 1:
@@ -216,6 +227,13 @@ def run_spot_replay(
         price = p.open[t]
         nav = available + held @ price
         signal = t - delay
+        if retry_schedule is not None:
+            if retry_schedule[signal] and universe.observed[signal, 0]:
+                pending = signal
+            if pending is None:
+                units[t], cash[t] = held, available
+                continue
+            signal = pending
         rate = rates[t-1]
         weight = targets[signal, :-1] * universe.observed[signal]
         if exit_limits is not None:
@@ -240,6 +258,10 @@ def run_spot_replay(
         if open_depth is not None:
             capacity = np.minimum(capacity, open_depth[t])
         order = np.clip(requested[t], -capacity, capacity)
+        if retry_schedule is not None:
+            affordable = available / (price[0] * (1 + rate[0]))
+            if abs(min(requested[t, 0], affordable)) <= capacity[0]:
+                pending = None
         # Only realized sales can finance buys. Scale buys together to avoid
         # making the result depend on the order of symbols in the panel.
         sells = np.maximum(-order, 0.)
