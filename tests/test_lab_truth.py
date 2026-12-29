@@ -4,7 +4,8 @@ from datetime import date, timedelta
 import numpy as np
 import pytest
 
-from mfsm_sim.agent_lab import board, encode, explore, parse, sample, submit
+from mfsm_sim.agent_lab import encode, explore, parse, sample, submit
+from mfsm_sim.lab_notes import board
 
 DAYS, FIT, CAL = 1500, 300, 600
 
@@ -41,7 +42,7 @@ def make_market(folder, *, edge=0., overnight=0., seed=1, kind="synthetic"):
 def write(file, name, body, trials="[{}]", data="{}"):
     idea = file.with_name(name+".py")
     idea.write_text(f"""import random
-SPEC = {{"author": "t", "name": "{name}", "hypothesis": "h", "reject_if": "r",
+SPEC = {{"author": "{name}", "name": "{name}", "hypothesis": "h", "reject_if": "r",
         "trials": {trials}, "data": {data}}}
 def fit(history, params, seed):
     state = [None]
@@ -129,7 +130,7 @@ def test_monkeys_do_not_become_candidates(tmp_path):
     assert sum(r["gain"]["normal"] > 0 for r in results) >= 5  # several look like winners
     assert [r["attempts_on_this_market"] for r in results] == list(range(1, 41))
     assert not [r["name"] for r in results if r["verdict"].startswith("CANDIDATE")]
-    table = board(tmp_path/"history.jsonl")
+    table = board(tmp_path/"history.jsonl", tmp_path/"log.md")
     assert len(table) == 40 and all("chance_of_luck" in row for row in table)
 
 

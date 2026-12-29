@@ -21,6 +21,7 @@ from uuid import uuid4
 
 import numpy as np
 
+from . import lab_notes
 from .real_backtest import compute_metrics
 from .reality_engine import FrictionConfig
 from .spot_replay import build_spot_universe, run_spot_replay
@@ -421,14 +422,19 @@ def checked(path, expected):
     return body
 
 
+def attempt_digest(protocol, data, idea, records):
+    return digest(encode([protocol, data, idea, records]))
+
+
 def attempt_record(manifest, key):
     """What was tried on which market and dates. The engine is excluded on purpose:
     rerunning one idea after an engine edit is not a new attempt, and old attempts still count."""
     lane, spec = manifest["lane"], manifest["spec"]
     p = lane["protocol"]
     return dict(event="declared", id=key, group=manifest["group"],
-                attempt=digest(encode([p, lane["data"], manifest["idea"], manifest.get("records", {})])),
+                attempt=attempt_digest(p, lane["data"], manifest["idea"], manifest.get("records", {})),
                 author=spec["author"], name=spec["name"], hypothesis=spec["hypothesis"],
+                reject_if=spec["reject_if"],
                 kind=p["kind"], symbols=p["symbols"], after=p["calibration_end"],
                 end=p["evaluation_end"], trials=len(spec["trials"]))
 
@@ -649,28 +655,48 @@ def compare(root, key, history=HISTORY):
                         "see unrecorded searches or studies made before this lab.")
 
 
-def board(history):
-    """What has already been tried on real data. Reruns of one idea share a row."""
-    table, attempt = {}, {}
-    for r in map(parse, history.read_bytes().splitlines() if history.exists() else []):
-        if r["event"] == "declared":
-            attempt[r["id"]] = r["attempt"]
-            table.setdefault(r["attempt"], dict(outcome="not run", symbols=len(r["symbols"]), **{
-                k: r[k] for k in ("name", "author", "hypothesis", "after", "end")}))["id"] = r["id"]
-            continue
-        row = table[attempt[r["id"]]]
-        if r["event"] == "failed":
-            row["outcome"] = f"crashed: {r['error']}"
-        elif r["event"] == "finished":
-            row.update(outcome="finished", gain=r["gain_normal"], gain_double_cost=r["gain_double_cost"])
+def drop(protocol, idea, why, history=HISTORY):
+    """Leave a note about an idea given up during practice. It does not count as an attempt."""
+    p, _, source, spec, _ = read_idea(protocol, idea)
+    if p["kind"] == "synthetic" or not why.strip():
+        raise ValueError("needs a real market and a reason")
+    note = dict(event="dropped", idea=digest(source), why=" ".join(why.split()), kind=p["kind"],
+                after=p["calibration_end"], end=p["evaluation_end"],
+                **{k: spec[k] for k in ("name", "author", "hypothesis")})
+    remember(history, note)
+    return note
+
+
+def log_result(root, key, why, papers, following, history=HISTORY, log=lab_notes.LOG):
+    """Write the research log entry, then say what still has to be committed."""
+    folder = root/key
+    report = read_result(folder) if (folder/"result.json").exists() else None
+    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True,
+                            text=True).stdout.strip()
+    title = lab_notes.write_up(history, log, key, report, why, papers, following, commit)
+    output = dict(entry=title, commit=[str(log), str(history)])
+    if (folder/"manifest.json").exists():
+        wanted = manifest_at(root, key)["idea"]
+        saved = [f for f in history.parent.glob("*.py") if digest(f.read_bytes()) == wanted]
+        if saved:
+            output["commit"].append(str(saved[0]))
         else:
-            row.update(outcome=r["verdict"], failed=r["failed"], chance_of_luck=r["chance_of_luck"])
-    return list(table.values())
+            output["warning"] = (f"no file beside the history matches the tested code. Save "
+                                 f"{root/'objects'/wanted} there as a .py file and commit it")
+    return output
 
 
-def submit(root, protocol, idea, history=HISTORY, limit=900):
+def register(root, protocol, idea, history=HISTORY, log=lab_notes.LOG):
+    """Freeze a new idea, provided its author has written up the earlier ones."""
+    p, data, source, spec, records = read_idea(protocol, idea)
+    lab_notes.refuse_debtors(history, log, spec["author"], attempt_digest(
+        p, digest(data), digest(source), {k: digest(v) for k, v in records.items()}))
+    return freeze(root, protocol, idea, history)
+
+
+def submit(root, protocol, idea, history=HISTORY, limit=900, log=lab_notes.LOG):
     """The one look at the final period: register, run, judge and record."""
-    key = freeze(root, protocol, idea, history)
+    key = register(root, protocol, idea, history, log)
     run(root, key, history=history, limit=limit)
     result = compare(root, key, history)
     if not (history.exists() and any(r["event"] == "judged" and r["id"] == key
@@ -695,6 +721,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--store", type=Path, default=Path("data/agent_lab"))
     parser.add_argument("--history", type=Path, default=HISTORY)
+    parser.add_argument("--log", type=Path, default=lab_notes.LOG)
     parser.add_argument("--limit", type=float, default=900, help="seconds allowed per run")
     commands = parser.add_subparsers(dest="action", required=True)
     for name in ("explore", "submit", "freeze"):
@@ -705,19 +732,32 @@ def main():
     command.add_argument("protocol", type=Path)
     command.add_argument("target", type=Path)
     commands.add_parser("board")
+    command = commands.add_parser("log", help="write up a submitted idea in the research log")
+    command.add_argument("id")
+    command.add_argument("--why", required=True, help="why it worked or failed, what was learned")
+    command.add_argument("--papers", required=True, help="none, or each marked DEEP-DIVED or ABSTRACT")
+    command.add_argument("--next", required=True, dest="following")
+    command = commands.add_parser("drop", help="note an idea given up during practice")
+    command.add_argument("protocol", type=Path)
+    command.add_argument("idea", type=Path)
+    command.add_argument("--why", required=True)
     for name in ("run", "verify", "verdict"):
         commands.add_parser(name).add_argument("id")
     a = parser.parse_args()
     if a.action == "explore":
         output = explore(a.protocol, a.idea, a.limit)
     elif a.action == "submit":
-        output = submit(a.store, a.protocol, a.idea, a.history, a.limit)
+        output = submit(a.store, a.protocol, a.idea, a.history, a.limit, a.log)
     elif a.action == "freeze":
-        output = dict(id=freeze(a.store, a.protocol, a.idea, a.history))
+        output = dict(id=register(a.store, a.protocol, a.idea, a.history, a.log))
     elif a.action == "sample":
         output = sample(a.protocol, a.target)
     elif a.action == "board":
-        output = board(a.history)
+        output = lab_notes.board(a.history, a.log)
+    elif a.action == "log":
+        output = log_result(a.store, a.id, a.why, a.papers, a.following, a.history, a.log)
+    elif a.action == "drop":
+        output = drop(a.protocol, a.idea, a.why, a.history)
     elif a.action == "verdict":
         output = compare(a.store, a.id, a.history)
     else:

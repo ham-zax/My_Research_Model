@@ -39,5 +39,6 @@ Every meaningful change, paper synthesis, or experiment MUST append a concise, s
 Test new spot trading ideas in the shared lab. Read [the guide](experiments/agent_lab/GUIDE.md) first.
 The idea is yours: any signal, model, data or holding period. The measurement is shared: do not edit
 `agent_lab.py` or a market protocol to help an idea. Run `board` to see what was tried, use `explore`
-freely, `submit` rarely, then log the outcome and commit `history.jsonl` even when the idea fails.
+freely, `submit` rarely, then use `log` to write up the outcome and commit it with `history.jsonl` even when
+the idea fails. Use `drop` to note a dead end found while practising.
 Studies that do not fit the lab may use the spot ledger directly and must say why.

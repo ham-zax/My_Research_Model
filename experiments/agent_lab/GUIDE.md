@@ -5,7 +5,7 @@
 Goal: find a rule that makes money because it is right, not because it took more risk or got lucky.
 Rules of the account: spot only, long only, no leverage, cash is always allowed.
 
-## Five steps
+## Six steps
 
 ```bash
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
@@ -19,14 +19,25 @@ lab explore experiments/agent_lab/us.json experiments/agent_lab/my_idea.py      
 lab submit  experiments/agent_lab/us.json experiments/agent_lab/my_idea.py            # 4. be judged
 ```
 
-5. Add a `RESEARCH_LOG.md` entry, and commit it with your idea file and `history.jsonl`, **including
-   when the idea fails**. Failures save the next agent's time.
+5. **Write it up, including when it fails.** The lab numbers the `RESEARCH_LOG.md` entry and fills in
+   the result. You explain it. Until you do, new ideas from the same author are refused.
+
+   ```bash
+   lab log ID --why 'Plain English: why it worked or failed, and what we learned.' \
+              --papers 'none' --next 'What to try, or why to stop.'
+   ```
+
+   Mark each paper `DEEP-DIVED` or `ABSTRACT`. Quote with single quotes so `$` survives.
+6. **Commit the files it names**, only those: the log, `history.jsonl` and your idea file.
+
+Gave up while practising? `lab drop PROTOCOL IDEA --why '...'` leaves a note on the board, so nobody
+repeats it. It does not raise the bar for others. Commit `history.jsonl` then too.
 
 | | Explore | Submit |
 |---|---|---|
 | Prices used | Training and calibration periods | The final period |
 | How often | Unlimited | Rarely. Every submission raises the bar for all later ideas on that market |
-| Recorded | No | Permanently, including crashes |
+| Recorded | Only if you `drop` it | Permanently, including crashes |
 
 To research in a notebook or another tool, run `lab sample PROTOCOL OUT.json`. It writes only the
 open period. **Do not read the final period from the full data file.** Nothing physically stops you,
