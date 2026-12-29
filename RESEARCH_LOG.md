@@ -354,6 +354,88 @@ Take the **three biggest Behavioral World v2 winners** straight onto real histor
 - **Measured synthetic results** — Run `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --locked --extra eval --extra test python -m mfsm_sim.spot_audit`. Each path uses 80 days for history, 80 for selection among 5/10/20-day lookbacks and 80 for evaluation against cash. The 5-day winner lost 100% after five blocked exits and bankruptcy, 68.87% on a gap (74.99% worst drop), 82.14% in thin trading and 99.75% on repeated reversals. One rally returned 158.21%, falling to 0% without that winning exposure run. Even the family-adjusted one-sided daily excess test gave p=0.017 there (999 draws, 5-day blocks, seed 0). These constructed paths cannot establish an edge. The integrated offline suite passed 544 tests including 18 new cases.
 - **Limits / next / revert** — Starting cash 1,000, next-open fills capped at 1% of previous volume, explicit depth during halts, 10 bp fee plus 4 bp base spread and panic widening. These assumptions are uncalibrated. The audit can only correct for submitted trials and cannot establish that upstream model fitting was causal. Before real evaluation, supply complete historical listings, terminal settlements, executable liquidity and a frozen trial set. Existing fast backtests remain separate. Revert this milestone as one commit.
 
+## Entry #010 — DRAFT pre-registration: does Bitcoin trend timing beat simply holding less Bitcoin? (2026-12-29)
+
+**Status: awaiting owner approval. No 2013–2020 price has been downloaded.** Approval freezes every line below in a commit before any download.
+
+- **Git** — Base `533e581`. No code yet.
+- **Question** — Does moving between Bitcoin and cash on slow trends add anything over a fixed Bitcoin/cash mix of the same average size?
+- **Rule** — Bitcoin only. At each UTC daily close, count how many of the 50, 100 and 200-day average prices the close is above. Hold 0, 1/3, 2/3 or all of the test account in Bitcoin accordingly. Trade only when that count changes, one full day after the close that changed it. No volatility scaling, stop-loss, profit-taking or tuning. The size of any real crypto slice is a separate later decision.
+- **Data** — Bitstamp BTC/USD daily bars, 2012-01-01 to 2020-09-30. The 2012 bars supply averages only. Scoring runs 2013-01-01 to 2020-09-30 (2,830 days). Save the raw download and its hash. Missing or zero-volume days carry the last price and allow no trades. Check dates, gaps and bad prints before computing any result. Any correction is logged first. If data is missing for more than 1% of scored days, stop and ask the owner.
+- **Execution** — Existing cash-funded replay, 10,000 USD start, fills capped at 1% of the previous day's volume. Flat 0.35% per trade (0.25% fee plus 0.10% spread). Panic widening is off because it misprices steady crashes. Cash earns zero on both sides.
+- **Comparison** — A fixed mix holding the rule's average Bitcoin share over the scored days, rebalanced every 30 days with the same costs and delay. That share is known only afterwards, so it is a fair yardstick and not a tradable rival. Also report full Bitcoin and cash.
+- **Pass mark, all three required**
+  1. The rule's Sharpe ratio (daily, zero cash rate, 365 days) is at least 0.20 above the fixed mix.
+  2. It ranks in the top 10% against 9,999 random time-shifts of its own positions (p <= 0.10, seed 0, shifts of at least 60 days). This separates timing from luck and average size.
+  3. It still beats the fixed mix when costs double to 0.70%.
+- **Reported, not used to pass** — Growth, worst loss, longest time below a peak, each half separately, result without the best three holding periods, trades and costs.
+- **Decision** — Run once. Fail: drop the timing and consider only a fixed small Bitcoin holding. No retuning on this data. Pass: paper trade. A pass is not permission to use real money. A coding fault permits one logged correction, with both results shown.
+- **How the pass mark was set** — Simulated 2,830-day markets with fat tails and volatility clusters, no market data. Mean daily drift 0.18%. Trending markets switch drift by plus or minus 0.2% (weak) or 0.4% (strong) about every 150 days. Simulations used 499 shifts and a simplified account, not the replay engine. Passes: no trend 3.2% of 2,000, weak 12.0% of 400, strong 59.5% of 400. A fail therefore cannot rule out a weak effect. Requiring wins in both halves cut the strong-trend pass rate to 45.8%, so halves are reported only.
+- **Known contamination** — This is new to this repository, not untouched. Before drafting, we saw a public re-test of a similar trend rule: Sharpe 2.14 against 1.97 for holding Bitcoin in 2013–2017, and 0.89 against 0.64 from September 2018 to 2022 (https://github.com/marianbt554/quant-desk/pull/10). Trend rules are also popular partly because they worked on this history. A pass is weaker evidence than a true blind test.
+- **Literature** — Zarattini, Pagani and Barbon (2025), *Catching Crypto Trends*: **NOT READ DIRECTLY**, known through two re-tests. It motivates mixing trend speeds, but this rule is not a replication. 50/100/200 days are conventional choices, not fitted here.
+- **Next / revert** — Await approval or edits. Then freeze, build and check on synthetic prices, download once, and run once. Delete this entry to withdraw it.
+
+## Entry #011 — Five-area engine audit: 18 issues found (2026-12-29)
+
+- **Git** — Audited `46dd147` plus the then-uncommitted crypto cycle and stress-world files. The replay and selection audit committed in `533e581` were being built at the same time. No code changed in this audit.
+- **Goal** — Try to break execution, accounting, coin selection, stress worlds and statistics before trusting any profit figure. An issue is listed only if a synthetic case or direct code/data check showed it.
+- **Literature** — None.
+- **Status words** — *Open*: not fixed by `533e581`. *Partly*: the new replay or audit handles it, but older engines and studies do not. The best crypto rule still runs on the older engines.
+
+| # | Area | Issue | Evidence | Status |
+|---|---|---|---|---|
+| 1 | Execution | "Harsh" fee test is cheaper than the normal test | Calm cost per dollar traded: 0.23% against 0.30% | Open |
+| 2 | Execution | Steady crash priced as calm | Five straight -20% days still cost 0.23%, including in the new replay | Open |
+| 3 | Execution | Order size ignored | Same wealth with near-zero coin volume | Partly |
+| 4 | Execution | Next-open fills add no delay in a 24/7 market | Same wealth as close fills (0.942). A true one-day delay gave 0.921 | Partly |
+| 5 | Execution | Stop-losses rebuy the same day and can fill in an outage | Five stops and rebuys in five days, one stop filled in an outage | Open |
+| 6 | Accounting | Pairs basket rebalances daily for free | Extreme case: 3.51x, against 3.38x with fees and 1.13x as separate pots | Open |
+| 7 | Accounting | Crypto stress engine skips input checks | Accepted negative fees and duplicate dates | Open |
+| 8 | Accounting | Intraday stablecoin crash has no effect | A 99% intraday drop left wealth unchanged | Open |
+| 9 | Survivorship | Universe is eight coins chosen with hindsight | Fixed list, no dated eligibility | Open, needs data |
+| 10 | Survivorship | One dead or late coin truncates every history | Bitcoin cut from 2,000 days to 600 | Partly |
+| 11 | Survivorship | Crash files join old and relisted coins | LUNA gap 2022-05-13 to 05-31 becomes a capped +300% day. FTT gap is 311 days | Open |
+| 12 | Survivorship | Dead coins trade normally after the crash replay | Rebought in 79% and 75% of synthetic worlds with a dead coin, in two settings | Open |
+| 13 | Adversarial | Calm coins get oversized positions | Three failing together at -70%: median -62% in one day, 88% invested, 30 paths | Open |
+| 14 | Adversarial | Repeated reversals | Worst of 48 patterns: -94% while the coins gained 48% | Open |
+| 15 | Adversarial | Stress worlds too gentle | Outages at most two days, stablecoins always recover, injected crashes never gap at the open | Open |
+| 16 | Adversarial | Stress settings affect one another | Changing only the crash rate changed the dead coin or date in 38 of 40 worlds | Open |
+| 17 | Statistics | "All 18 versions beat Bitcoin" is weak evidence | Average correlation 0.97, about one independent test. All 18 won in 10 of 60 no-skill markets | Partly |
+| 18 | Statistics | Month-end rules treat the last available day as month-end | Past weights changed at 3 of 8 cutoffs, in both versions | Open |
+
+- **Also measured** — The other eight rules tested kept past weights unchanged when later prices were removed. The 0.92 Sharpe on 2024–2026 has an approximate 95% range of -0.23 to 2.07. That period has been reused for design and is no longer unseen.
+- **Limits** — Prices were synthetic. Only the four saved dead-coin files were read, for integrity and not performance. Adversarial paths show what can break, not how often. Probe scripts were temporary and are not in the repository, so turn each case into a regression test when it is fixed.
+- **Next / revert** — Move every rule to the new replay and retire the older engines, fix crash pricing and dead-coin data, cap combined exposure to coins that can fail together, then judge frozen rules on new data. Documentation only.
+
+## Entry #012 — Improvement research: where a real gain could come from (2026-12-29)
+
+- **Git** — Base `533e581`. No code changed and no new market backtest run.
+- **Question** — Which changes could improve real results, and which would only flatter a backtest?
+- **Finding** — Slow Bitcoin trend rules look like a way to limit losses, not a proven way to beat holding. Costs, interest on idle cash and a wider portfolio are better first targets than another signal.
+- **Our evidence, provisional because it predates the engine fixes** — Best crypto rule, full 2021–2026 period: Sharpe 0.50 against 0.42 for Bitcoin. In 2024–2026 it held 69% cash and traded 9.1 times a year, counting both sides.
+
+| Source | Used for | Reading status |
+|---|---|---|
+| Omotoso (2026), [re-run of 21 published crypto results](https://dev.to/oluomotoso/we-re-ran-21-published-crypto-trading-results-slow-trend-cut-drawdown-not-return-3h69) | Slow trend cut losses, but no rule clearly beat holding | Article read, not peer-reviewed |
+| marianbt554 (2026), [one-shot trend test](https://github.com/marianbt554/quant-desk/pull/10) | 2023–2026 Sharpe 0.49 against 1.10 for Bitcoin | Summary page read, not peer-reviewed |
+| Grobys, Sandretto and Äijö (2026), [On survivor cryptocurrency momentum](https://osuva.uwasa.fi/handle/11111/20040), DOI 10.1016/j.frl.2026.109602 | No momentum among surviving coins | **ABSTRACT / PARTIAL** |
+| Ammann, Burdorf, Liebi and Stöckl (2022), [Survivorship and Delisting Bias](https://alexandria.unisg.ch/handle/20.500.14171/108037) | Survivor bias 62.19% a year equal-weighted, 0.93% value-weighted | **ABSTRACT / PARTIAL**, not refereed |
+| DWF Labs (2026), [ETF flow study](https://cointelegraph.com/news/bitcoin-etf-flows-follow-price-trends-dwf-labs) | Flows correlate 0.54 with past returns, 0.03 with future returns | News summary only |
+| Keyrock, [16,000 token unlocks](https://keyrock.com/from-locked-to-liquidity-what-16000-token-unlocks-teach-us/) | Unlocks linked to price falls | Search summary only, industry source |
+
+| Order | Change | Expected effect | Confidence it helps (judgement) |
+|---|---|---|---|
+| 1 | Earn interest on idle cash | About 0.7% a year per 1% of interest | 90% |
+| 2 | Trade more cheaply | Fee setting 0.15% to 0.05% saves about 0.9% a year, before missed fills | 70% |
+| 3 | Small crypto slice beside the stock, bond and gold rotation | Core 1.0 and crypto 0.5: best mix 1.12 if unrelated, 1.01 at 0.4 correlation | 60% |
+| 4 | Bitcoin only, perhaps Ethereum, few slow trend speeds, exposure limit | Smaller losses and less dead-coin risk | 65% smaller losses, 20% beats Bitcoin |
+| 5 | Avoid large token unlocks | Only matters if smaller coins stay | 30% |
+
+- **How hard proof is** — Confirming a 0.3 Sharpe improvement at two standard errors takes roughly 9 to 36 years, for correlations of 0.9 down to 0.6 with the benchmark.
+- **Set aside** — Short-term trading, machine-learning price prediction, crypto pairs and more tuning of current settings.
+- **Not verified** — The correlation between the core and crypto parts, available cash yields, achievable fees and the core's results on the fixed engine.
+- **Next / revert** — Entry #010 tests whether Bitcoin timing beats a fixed mix. It still awaits approval. Documentation only.
+
 ## Entry #013 — Frozen crypto candidates and execution constraints (2026-12-29)
 
 - **Git** — Base `533e581dbaa967075d39a3f81944dbec02710be0`. Milestone `feat(crypto): enforce daily risk and listing checks and freeze nine spot trials`.
@@ -373,3 +455,22 @@ Take the **three biggest Behavioral World v2 winners** straight onto real histor
 - **Historical results** — Rotation vs SPY, Jan 2020–Nov 19 2026, annualized 13.19% vs 13.80%, Sharpe 0.91 vs 0.75, worst drawdown −19.71% vs −33.72%, average worst 5% of 21-session returns −7.83% vs −12.02%. Double fees and spread gave 11.57% vs 13.78%, second-open execution 12.94% vs 13.92%. May 29 2008–Dec 2018 gave 7.43% vs 7.93%, Sharpe 0.63 vs 0.48, drawdown −18.45% vs −50.70%. Retrospective checks only, no untouched forward test.
 - **Simulations** — Seeds 9000–9039. The corrected original generator and backtest gave median 9.03% vs 15.41% (archived 8.5% vs 15.6% predates fixes), same paths on shared ledger 9.00% vs 15.50%. Separate permutations keep all 1,731 scored sessions exactly once, moving all series together. Median annual returns at 15 sessions, 3, 6 and 12 months were 6.89/13.87%, 8.52/13.84%, 9.83/13.83% and 12.29/13.80%. Rotation won 0, 5, 5 and 12 of 40 on return, 29, 36, 39 and 40 on drawdown. At 12 months median Sharpe was 0.87 vs 0.75. Reordering preserves underlying compound growth and reuses crises. These are sensitivity checks, not independent samples.
 - **Next / revert** — Compare protection against a fixed mix of stocks and Treasury bills at similar risk before paper trading. India and legacy study scripts remain separate. Revert this single milestone to remove the audit and fund adapter.
+
+## Entry #015 — Strategy rejection lab: reviewed plan and frozen gates (2026-12-29)
+
+- **Git** — Base `786fc22`. Milestone `feat(lab): add strategy rejection lab and freeze US rotation gates`. This entry is committed before the lab runs on market data.
+- **Goal** — Find out whether the US rotation's complexity earns its keep, and give later strategies the same trial. Losing to a stock and Treasury bill mix of equal volatility falsifies the claimed advantage.
+- **Owner plan adopted** — Phases 1–4: simple benchmarks, component testing, walk-forward and robustness. Phase 5 (new signals) waits for these results. Phase 6 is paper trading of survivors.
+- **Changes from the owner's draft, with reasons**
+  1. Sharpe above 0.8 becomes at least 0.10 above the risk-matched mix, measured over Treasury bills. The level mainly reflects the era: 0.63 in 2008–2018 and 0.91 in 2020–2026.
+  2. Winning 60% of yearly windows stays but cannot pass alone. With 12 windows, a coin flip manages it about 19% of the time.
+  3. All 64 on/off combinations of six components are tested, not only one removal at a time, because components overlap.
+  4. The rotation has no fitted parameters. Walk-forward shortlists 10 rules on five years, chooses one on the next two and trades the following year, including switching costs.
+  5. Forward evidence follows paper trading and is not required before it.
+  6. The 2000–2002 bubble is left out because Treasury bill, gold and inflation-linked bond funds did not exist. No proxies are used. An 18-month window would need a longer warmup and is also left out.
+- **Frozen gates (`us-rotation-lab-v1`)** — Beat the risk-matched mix after costs. Worst loss under 25% and no worse than the mix. Sharpe gain of at least 0.10. Selected walk-forward path beats its mix overall and in at least 60% of years. Still ahead at double cost. At least 70% of adjacent settings beat their own mixes. Better worst-5% months. Search-adjusted p at most 0.10. All eight pass: paper trade. Failure on net return, double cost or tail risk: reject the claimed advantage. Anything else: unproven.
+- **Method** — One shared ledger, 11 US funds, scored 2008-05-29 to 2026-11-19. $10,000 start, next-open fills, 1% of prior volume, 14 bp plus panic widening. The mix's stock share is set from full-period volatility, so it is a yardstick and not a tradable rival. Stress covers costs, delays, account size, schedules, removing each fund, missing quotes, joint declines, false panics, removing the best five days, and 3 and 12-month reshuffles.
+- **Reserved data** — Saved files run to 2026-12-24. The lab refuses anything after 2026-11-19 so those sessions stay unseen.
+- **Known contamination** — The rotation was designed and repeatedly tested on 2016–2026. This is a retrospective trial. The search adjustment covers this lab's 108 rules, not every earlier experiment.
+- **Literature** — None new. Standard studentized block bootstrap and factorial design. Implementation checks are synthetic. The first bootstrap passed luck 14–20% of the time at a stated 10%. Estimating error within each resample brought this to 9.5% and 12% on 200 simulated families each.
+- **Next / revert** — Run once and record the result in a new entry. Revert this milestone as one commit.
