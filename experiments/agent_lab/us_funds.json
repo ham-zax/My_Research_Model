@@ -1,0 +1,21 @@
+{
+  "data": "../../data/agent_lab/us_funds.json",
+  "source": "Previously studied #014 Yahoo US funds, total-return units, SPY sessions",
+  "kind": "historical",
+  "symbols": ["SPY", "QQQ", "IWM", "EFA", "EEM", "GLD", "XLK", "XLE", "TIP", "IEF", "BIL"],
+  "year": 252,
+  "fit_end": "2021-12-31",
+  "calibration_end": "2023-12-29",
+  "evaluation_end": "2026-11-19",
+  "capital": 10000,
+  "delay": 1,
+  "participation": 0.01,
+  "fee_bps": 10,
+  "spread_bps": 4,
+  "panic": 3.5,
+  "seed": 42,
+  "benchmark": {"SPY": 0.6, "BIL": 0.4},
+  "rebalance": 21,
+  "selection": "sharpe",
+  "block": 63
+}

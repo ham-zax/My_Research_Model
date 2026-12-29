@@ -33,3 +33,11 @@ Every meaningful change, paper synthesis, or experiment MUST append a concise, s
 - Use `uv run --locked --extra eval --extra test ...` for Python execution and tests; never bare `pip install`.
 - Respect shared host RAM (~7 GB): run one heavy experiment/test job at a time with `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`.
 - Enforce strict causal boundaries (zero lookahead) and disjoint fit / calibration / evaluation splits in every experiment.
+
+## Shared experiment lab
+
+For new comparative spot studies, see [Shared experiment lab](README.md#shared-experiment-lab).
+Each agent can submit a separate idea file against a common protocol. Freeze all planned
+trials, run, verify and compare from the same local store. Record failures and prior
+exposure to evaluation data. Use a separate protocol for different research questions.
+The lab covers complete daily panels. Preserve specialist studies when its assumptions do not fit.

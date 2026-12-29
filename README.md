@@ -4,6 +4,88 @@ MFSM is a Python market simulator and research project. Run it to generate synth
 
 The research asks why two selloffs that look similar on a price chart can have different outcomes. The simulated market includes news that changes value, temporary liquidity shocks, and forced selling that can amplify a decline. The repository also contains the broader canonical framework for reasoning about funding stress, collateral feedback, and how the market's internal state changes its response to shocks.
 
+## Shared experiment lab
+
+Use this entry point when several agents want to compare spot trading ideas. Each author owns
+a single Python file. Authors can develop independently against the same protocol and store.
+Use trusted code only. The runner executes the frozen Python with your local permissions.
+
+### Try two agents on invented data
+
+```bash
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+run_research_lab() { uv run --locked --extra eval --extra test python -m mfsm_sim.agent_lab "$@"; }
+demo=experiments/agent_lab
+uv run --locked --extra eval --extra test python "$demo/demo.py"
+first=$(run_research_lab freeze "$demo/protocol.json" "$demo/rotation.py")
+second=$(run_research_lab freeze "$demo/protocol.json" "$demo/pressure.py")
+run_research_lab run "$first"
+run_research_lab run "$second"
+run_research_lab verify "$first"
+run_research_lab list
+run_research_lab compare "$second"
+```
+
+### Submit a new idea
+
+1. Copy [rotation.py](experiments/agent_lab/rotation.py) or [pressure.py](experiments/agent_lab/pressure.py)
+   under a unique name. Set a literal `SPEC` with author, name, hypothesis, rejection condition and
+   **all** trial parameter dictionaries. Use `[{}]` for one rule. Rejection text is for human review.
+2. Implement `fit(history, params, seed)`. It receives only the fit period and returns
+   `decide(days, account)`. Use local seeded random generators. Decisions may use learned models,
+   arbitrary features, past events, counters, multiple assets, actual account weights or cash.
+   Each day has `.date`, `.bars[symbol]` with open/high/low/close/volume, and `.features`.
+   Each call receives history through the decision close, plus `account.units` and `account.cash`
+   at that close. Return target fractions such as `{"A": 0.3, "B": 0.1}`. Omitted assets target
+   zero. Return `{}` to sell everything or `None` to leave units alone. Unfilled orders expire.
+3. Freeze and run as above. Use the same protocol for competing ideas. A change to the protocol,
+   data, or measured engine creates a different comparison group. Keep strategy code self-contained.
+   Never read the full dataset, future labels, private results or external state from the idea.
+   The interface limits accidental lookahead. It cannot sandbox Python or detect hidden searches.
+4. Inspect the report, verify the run and log the outcome including failures per AGENTS.md.
+   The chosen trial maximizes the declared calibration metric (first wins ties). Selection is
+   locked before evaluation. Each scenario refits on the original fit rows with fresh state.
+   Initialize indicators from the supplied history. The first decision is at the prior split's
+   final close. Scoring starts on the next row with fresh cash. Delay 1 fills at the next open,
+   delay 2 one open later. A daily UTC crypto close borders the next open, so use 2 for a full day.
+   Every account pays its own costs and faces the same prior-volume limit. Double costs multiply
+   fees and spread without reselection. Remaining holdings are marked at the final close.
+
+### Data and comparisons
+
+- The [demo protocol](experiments/agent_lab/protocol.json) defines the shared economics and split
+  endpoints (inclusive). Use a separate protocol for other markets, time windows, benchmarks or
+  research questions. Selection supports `sharpe`, `total_return` or `max_drawdown` (least loss).
+  Residual cash earns zero. A fixed benchmark rebalances every specified number of sessions.
+- For previously studied US funds, run
+  `uv run --locked --extra eval --extra test python experiments/agent_lab/us_funds.py`
+  with the existing local Yahoo cache and use [us_funds.json](experiments/agent_lab/us_funds.json).
+  This converts adjusted fund units, preserves dollar volume and includes VIX and VIX3M as
+  `vix` and `vix3m`. Treat this history as exploratory. The 60% SPY / 40% BIL comparison
+  is a common reference, which may have different risk from your idea.
+- Other adapters supply a JSON array of ordered rows. The data path is relative to the protocol.
+  Example row for one symbol:
+  `{"date":"2024-01-02","bars":{"A":[10,12,9,11,500]},"features":{"pressure":0.4}}`.
+  Use one currency, consistent tradable units and features released by that close. Include a
+  positive-volume bar for every symbol on every row. A 365-day calendar must be continuous.
+  Verify exchange calendars, vintage timestamps, listing history, corporate actions and settlements
+  upstream. Never remove halted or delisted assets to satisfy the input check. Studies needing
+  missing quotes or delisting payouts should use the underlying spot ledger directly until an
+  appropriate adapter exists.
+- The default ignored store is `data/agent_lab`. Pass `--store PATH` before the command to use
+  one shared local folder across checkouts. Registration snapshots source, protocol, inputs and
+  engine fingerprints. The store keeps attempt receipts and failure messages. Heavy jobs queue
+  on a filesystem lock. Identical submissions reuse their ID. `run` returns a saved result if present.
+  `verify` executes again and requires identical results. Keep the same engine and environment.
+  Only the single strategy file is snapshotted, so imported helpers need separate version control.
+- Inspect `<store>/<id>/report.json` for calibration results, selected index, normal and stressed
+  scores, target orders, requested and filled units, fees, cash, equity and daily returns.
+  `compare ID` includes every registered idea in that group. Growth gaps are differences in CAGR.
+  The paired block bootstrap measures annualized **mean daily excess** and adjusts for completed
+  finalists only. Its interval is individual. It cannot correct for unregistered searches, reused
+  history, other groups, or differences in exposure. Synthetic performance is a software check.
+  No command grants permission to trade or declares an edge.
+
 ## Run the simulator
 
 From the repository root, use `uv` to install the locked Python environment. These examples use Python 3.14 and a Bash shell.

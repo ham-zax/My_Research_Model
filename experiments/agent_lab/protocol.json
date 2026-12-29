@@ -1,0 +1,21 @@
+{
+  "data": "../../data/agent_lab/demo.json",
+  "source": "Two invented assets, deterministic fixture v1",
+  "kind": "synthetic",
+  "symbols": ["A", "B"],
+  "year": 365,
+  "fit_end": "2024-03-31",
+  "calibration_end": "2024-06-30",
+  "evaluation_end": "2024-12-31",
+  "capital": 10000,
+  "delay": 2,
+  "participation": 0.01,
+  "fee_bps": 25,
+  "spread_bps": 10,
+  "panic": 0,
+  "seed": 42,
+  "benchmark": {"A": 0.25, "B": 0.25},
+  "rebalance": 30,
+  "selection": "sharpe",
+  "block": 14
+}

@@ -294,7 +294,7 @@ def walk_forward(lab, returns: dict, *, fit_years=5, calibration_years=2, shortl
     return report
 
 
-def family_test(strategies, matched, chosen: int, *, block=63, draws=1999, seed=0) -> dict:
+def family_test(strategies, matched, chosen: int, *, block=63, draws=1999, seed=0, annualization=YEAR) -> dict:
     """Paired circular block bootstrap of daily gain over each trial's own matched mix."""
     x = np.asarray(strategies) - np.asarray(matched)
     n = x.shape[1]
@@ -315,8 +315,8 @@ def family_test(strategies, matched, chosen: int, *, block=63, draws=1999, seed=
         null[i] = (boot[i] - mean) / np.maximum(part.std(axis=1, ddof=1) / blocks**.5, 1e-15)
     t = mean / se
     return {
-        "trials": len(x), "annual_gain": float(mean[chosen] * YEAR),
-        "interval_95": (np.quantile(boot[:, chosen], [.025, .975]) * YEAR).tolist(),
+        "trials": len(x), "annual_gain": float(mean[chosen] * annualization),
+        "interval_95": (np.quantile(boot[:, chosen], [.025, .975]) * annualization).tolist(),
         "single_p": float((1 + (null[:, chosen] >= t[chosen]).sum()) / (draws + 1)),
         "family_p": float((1 + (null.max(axis=1) >= t[chosen]).sum()) / (draws + 1)),
         "best_trial_family_p": float((1 + (null.max(axis=1) >= t.max()).sum()) / (draws + 1)),

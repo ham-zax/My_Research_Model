@@ -1,5 +1,6 @@
 """Cash-funded replay of spot bars and total-return fund units. No market-data access."""
 from dataclasses import dataclass, replace
+from collections.abc import Callable
 
 import numpy as np
 
@@ -177,6 +178,7 @@ def run_spot_replay(
     trading_days_per_year: int = 365,
     retry_schedule: np.ndarray | None = None,
     trim_band: tuple[float, float] | None = None,
+    decision: Callable[[int, np.ndarray, float], np.ndarray | None] | None = None,
 ) -> SpotLedger:
     """Fill close targets at a later open. By default unfilled amounts expire.
 
@@ -185,6 +187,8 @@ def run_spot_replay(
     do not trigger retries. Missing signal quotes cannot issue new orders.
     Optional (trigger, destination) trims use settled closing balances at the
     signal date. They can only sell, and scheduled orders take precedence.
+    Alternatively decision receives the signal index, closing units and cash.
+    Return asset fractions (remainder stays in cash), or None to hold units.
 
     Targets end with an explicit cash column. Capacity in units is bounded by a
     fraction of the prior bar's volume and optional opening depth (zero = halt).
@@ -195,6 +199,8 @@ def run_spot_replay(
         raise ValueError("trading_days_per_year must be positive")
     _validate_spot_inputs("replay", p, targets, None)
     n, m = p.close.shape
+    if decision is not None and retry_schedule is not None:
+        raise ValueError("dynamic decisions cannot use a precomputed retry schedule")
     if retry_schedule is not None and (
         retry_schedule.shape != (n,) or retry_schedule.dtype != bool or m != 1
         or exit_limits is not None or np.isfinite(universe.settlement).any()
@@ -252,6 +258,16 @@ def run_spot_replay(
             last_order = t
         rate = rates[t-1]
         weight = targets[signal, :-1] * universe.observed[signal]
+        if decision is not None:
+            proposed = decision(signal, units[signal].copy(), float(cash[signal]))
+            if proposed is None:
+                units[t], cash[t] = held, available
+                continue
+            weight = np.asarray(proposed, dtype=float)
+            if (weight.shape != (m,) or not np.isfinite(weight).all()
+                    or np.any(weight < 0) or weight.sum() > 1 + 1e-12
+                    or np.any(weight[~universe.observed[signal]])):
+                raise ValueError(f"invalid spot decision at {p.dates[signal]}")
         if trimming:
             weight[0] = min(trim_band[1], held[0] * price[0] / nav) if nav else 0.
         if exit_limits is not None:
