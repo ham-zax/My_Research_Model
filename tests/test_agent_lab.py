@@ -5,8 +5,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mfsm_sim.agent_lab import (compare, encode, freeze, inventory, parse, read_result,
-                                run, simulate, validate)
+from mfsm_sim.agent_lab import (OutOfTime, against_equal_risk, attempt_record, compare, encode, freeze, inventory, manifest_at,
+                                parse, read_result, run, simulate, validate)
 from mfsm_sim.reality_engine import FrictionConfig
 from mfsm_sim.spot_replay import run_spot_replay
 
@@ -163,3 +163,138 @@ def test_data_object_corruption_fails_before_execution(inputs):
     with pytest.raises(ValueError, match="hash mismatch"):
         run(root, key)
     assert not (root/key/"result.json").exists()
+
+
+HOLD = """
+def fit(history, params, seed):
+    return lambda days, account: %s if len(days) in (91, 182) else None
+"""
+
+
+@pytest.fixture
+def market(inputs):
+    """Fabricated prices labelled historical, so the tracked history is exercised."""
+    root, file, rows = inputs
+    g = np.random.default_rng(3)
+    a = 100*np.cumprod(1+g.normal(.0015, .012, 366))
+    b = 50*1.0002**np.arange(366)
+    for i, row in enumerate(rows):
+        row["bars"] = {"A": [a[i]]*4+[1e6], "B": [b[i]]*4+[1e6]}
+    file.with_name("bars.json").write_bytes(encode(rows))
+    p = parse(file.read_bytes())
+    p.update(kind="historical", market={"A": 1.}, safe="B")
+    file.write_bytes(encode(p))
+    return root, file, file.with_name("history.jsonl")
+
+
+def write(file, name, body, trials="[{}]"):
+    idea = file.with_name(name+".py")
+    idea.write_text(f"""SPEC = {{"author": "t", "name": "{name}", "hypothesis": "h",
+        "reject_if": "r", "trials": {trials}}}\n"""+body)
+    return idea
+
+
+def test_market_risk_alone_earns_no_credit(market):
+    root, file, history = market
+    for weights in ({"A": 1.}, {"A": .5, "B": .5}):
+        # Rebalance on the reference's schedule, so only the amount of risk differs.
+        body = (HOLD % weights).replace("len(days) in (91, 182)", "(len(days)-182) % 30 == 0")
+        key = freeze(root, file, write(file, f"hold{len(weights)}", body), history)
+        for result in run(root, key, history=history)["evaluation"].values():
+            # Volatility is matched on a daily blend but traded every 30 days: about 0.6% off.
+            assert abs(result["excess_growth"]) < .01*result["strategy"]["metrics"]["cagr"]
+            assert abs(result["sharpe_gain"]) < 1e-3
+
+
+def test_wilder_strategy_is_diluted_to_market_risk():
+    g = np.random.default_rng(0)
+    m = g.normal(.0005, .01, 900)
+    p = dict(market={"A": 1.}, safe=None, year=252)
+
+    def replay(weights):
+        return dict(returns=(weights["A"]*m).tolist(), metrics={})
+    result = against_equal_risk(p, dict(returns=(2*m).tolist(), metrics={}), replay)
+    assert result["market_share"] == 1 and result["strategy_share"] == pytest.approx(.5)
+    assert result["excess_growth"] == pytest.approx(0, abs=1e-9)
+    skilled = against_equal_risk(p, dict(returns=(2*m+.001).tolist(), metrics={}), replay)
+    assert skilled["excess_growth"] > .1
+
+
+def test_hiding_in_bills_is_not_the_best_sharpe(market):
+    root, file, history = market
+    body = """
+def fit(history, params, seed):
+    return lambda days, account: {params["s"]: 1.} if len(days) in (91, 182) else None
+"""
+    key = freeze(root, file, write(file, "pick", body, '[{"s": "B"}, {"s": "A"}]'), history)
+    report = run(root, key, history=history)
+    assert abs(report["calibration"][0]["sharpe"]) < 1e-9 < report["calibration"][1]["sharpe"]
+    assert report["chosen"] == 1
+
+
+def test_attempts_survive_new_settings_engine_failures_and_a_deleted_store(market, monkeypatch):
+    root, file, history = market
+    import mfsm_sim.agent_lab as module
+    good = write(file, "good", HOLD % {"A": .5})
+    base = parse(file.read_bytes())
+    for change in ({}, {"seed": 7}, {"capital": 10001}, {"source": "renamed"}):
+        file.write_bytes(encode({**base, **change}))
+        freeze(root, file, good, history)
+    file.write_bytes(encode(base))
+    bad = freeze(root, file, write(file, "bad", HOLD % {"A": 2}), history)
+    with pytest.raises(ValueError):
+        run(root, bad, history=history)
+    key = freeze(root, file, good, history)
+    run(root, key, history=history)
+    first = compare(root, key, history)
+    assert first["attempts_on_this_market"] == 5
+    stats = first["completed_finalists"]
+    assert first["adjusted_p"] == min(1, stats["family_p"]+4*stats["single_p"])
+    # Another store and a changed engine: old attempts still count, the same idea only once.
+    monkeypatch.setattr(module, "engine", lambda: {"files": "edited"})
+    other = root.with_name("other")
+    again = freeze(other, file, good, history)
+    assert again != key
+    run(other, again, history=history)
+    assert compare(other, again, history)["attempts_on_this_market"] == 5
+    events = [parse(line)["event"] for line in history.read_bytes().splitlines()]
+    assert events.count("failed") == 1 and events.count("finished") == 2
+    # Unrelated symbols or earlier scored dates are separate questions.
+    record = attempt_record(manifest_at(root, key), key)
+    assert len(module.attempts_like(root, history, dict(record, symbols=["Z"]))) == 0
+    assert len(module.attempts_like(root, history, dict(record, after="2025-01-01", end="2025-06-30"))) == 0
+
+
+def test_invented_data_leaves_tracked_history_alone(inputs):
+    root, file, _ = inputs
+    history = file.with_name("history.jsonl")
+    run(root, freeze(root, file, EXAMPLES/"pressure.py", history), history=history)
+    assert not history.exists()
+
+
+def test_reserved_dates_refused(inputs):
+    root, file, rows = inputs
+    p = parse(file.read_bytes())
+    del p["data"]
+    end = date(2026, 11, 20)
+    late = [dict(r, date=str(end-timedelta(365-i))) for i, r in enumerate(rows)]
+    p.update(fit_end=late[90]["date"], calibration_end=late[181]["date"], evaluation_end=str(end))
+    with pytest.raises(ValueError, match="reserved"):
+        validate(p, late)
+
+
+def test_stuck_strategy_is_stopped_and_recorded(market):
+    root, file, history = market
+    body = """
+def fit(history, params, seed):
+    while True:
+        try:
+            while True: pass
+        except Exception: pass
+"""
+    key = freeze(root, file, write(file, "stuck", body), history)
+    with pytest.raises(OutOfTime):
+        run(root, key, history=history, limit=.3)
+    item, = inventory(root)
+    assert item["failures"] == 1 and not item["complete"]
+    assert b"stopped after" in history.read_bytes()

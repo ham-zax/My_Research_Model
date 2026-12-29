@@ -14,7 +14,8 @@
   "spread_bps": 4,
   "panic": 3.5,
   "seed": 42,
-  "benchmark": {"SPY": 0.6, "BIL": 0.4},
+  "market": {"SPY": 1.0},
+  "safe": "BIL",
   "rebalance": 21,
   "selection": "sharpe",
   "block": 63

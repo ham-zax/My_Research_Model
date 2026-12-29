@@ -14,7 +14,8 @@
   "spread_bps": 10,
   "panic": 0,
   "seed": 42,
-  "benchmark": {"A": 0.25, "B": 0.25},
+  "market": {"A": 0.5, "B": 0.5},
+  "safe": null,
   "rebalance": 30,
   "selection": "sharpe",
   "block": 14

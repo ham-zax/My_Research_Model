@@ -1,6 +1,7 @@
 """Local experiment registry for trusted, single-file Python strategies. See README."""
 import argparse
 import ast
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 import fcntl
@@ -9,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import signal
 import subprocess
 import tempfile
 from types import MappingProxyType
@@ -19,7 +21,14 @@ import numpy as np
 from .real_backtest import compute_metrics
 from .reality_engine import FrictionConfig
 from .spot_replay import build_spot_universe, run_spot_replay
-from .strategy_lab import family_test
+from .strategy_lab import LOCK, family_test, stock_share
+
+# Tracked by Git, so deleting or switching the local store cannot erase past attempts.
+HISTORY = Path(__file__).parents[2]/"experiments/agent_lab/history.jsonl"
+
+
+class OutOfTime(BaseException):
+    """Not an Exception, so a strategy's broad except clause cannot swallow it."""
 
 
 @dataclass(frozen=True)
@@ -68,7 +77,7 @@ def parse(body):
 def validate(p, rows):
     fields = {"source", "kind", "symbols", "year", "fit_end", "calibration_end",
               "evaluation_end", "capital", "delay", "participation", "fee_bps",
-              "spread_bps", "panic", "seed", "benchmark", "rebalance", "selection", "block"}
+              "spread_bps", "panic", "seed", "market", "safe", "rebalance", "selection", "block"}
     if set(p) != fields:
         raise ValueError(f"protocol keys differ: {set(p) ^ fields}")
     symbols = p["symbols"]
@@ -79,11 +88,12 @@ def validate(p, rows):
         raise ValueError("invalid symbols, provenance or selection")
     if (any(type(p[k]) is not int or p[k] < 1 for k in ("delay", "year", "block", "rebalance"))
             or type(p["seed"]) is not int or p["seed"] < 0
-            or not isinstance(p["benchmark"], dict)
+            or not isinstance(p["market"], dict)
             or not 0 < p["participation"] <= 1 or p["capital"] <= 0
             or min(p["fee_bps"], p["spread_bps"], p["panic"]) < 0
-            or not set(p["benchmark"]) <= set(symbols)
-            or any(x < 0 for x in p["benchmark"].values()) or sum(p["benchmark"].values()) > 1):
+            or not set(p["market"]) <= set(symbols)
+            or any(x <= 0 for x in p["market"].values()) or abs(sum(p["market"].values())-1) > 1e-12
+            or p["safe"] is not None and p["safe"] not in set(symbols)-set(p["market"])):
         raise ValueError("invalid protocol economics")
     history, series = [], {s: [] for s in symbols}
     previous = None
@@ -93,6 +103,8 @@ def validate(p, rows):
                 (d <= previous or (p["year"] == 365 and (d-previous).days != 1))):
             raise ValueError("unordered, duplicate or missing date")
         previous = d
+        if row["date"] > LOCK:
+            raise ValueError(f"prices after {LOCK} are reserved for the owner's final confirmation")
         if set(row["bars"]) != set(symbols):
             raise ValueError(f"incomplete universe at {d}")
         bars = {}
@@ -149,12 +161,48 @@ def simulate(p, history, u, start, stop, decide, scale, trace=False):
     metrics.update(book.execution_summary(start), fills=int(np.count_nonzero(book.fills[ix])),
                    unfilled=int(np.sum((book.requested[ix] != 0) & (book.fills[ix] == 0))),
                    peak_exposure=float(np.max(1-book.cash[ix]/book.equity[ix])))
-    result = dict(metrics=metrics)
+    result = dict(metrics=metrics, returns=returns.tolist())
     if trace:
-        result.update(returns=returns.tolist(), orders=orders, fees=book.fees[ix].tolist(),
+        result.update(orders=orders, fees=book.fees[ix].tolist(),
                       requested_units=book.requested[ix].tolist(), equity=book.equity[ix].tolist(),
                       filled_units=book.fills[ix].tolist(), cash=book.cash[ix].tolist())
     return result
+
+
+def excess_sharpe(returns, safe, year):
+    x = np.asarray(returns)-safe
+    sd = x.std(ddof=1)
+    return float(x.mean()/sd*year**.5) if sd > 1e-12 else 0.
+
+
+def growth(returns, year):
+    return float(np.prod(1+np.asarray(returns))**(year/len(returns))-1)
+
+
+def against_equal_risk(p, strategy, replay):
+    """Compare at equal volatility, so taking or avoiding market risk is not scored as skill.
+
+    A calmer strategy faces a market/safe mix with its volatility. Leverage is forbidden, so a
+    wilder one is instead diluted with the safe asset down to the market's volatility.
+    Shares use the whole scored period. This is a yardstick, not a tradable rival.
+    """
+    safe = np.asarray(replay({p["safe"]: 1.})["returns"]) if p["safe"] else np.zeros(
+        len(strategy["returns"]))
+    own, market = np.asarray(strategy["returns"]), np.asarray(replay(p["market"])["returns"])
+    share = stock_share(own, market, safe)
+    kept = stock_share(market, own, safe)
+    mix = {s: share*x for s, x in p["market"].items()}
+    if p["safe"]:
+        mix[p["safe"]] = 1-share
+    reference = replay(mix)
+    scored = kept*own+(1-kept)*safe
+    for book in (strategy, reference):
+        book["metrics"].pop("sortino", None)  # ignores the safe return
+        book["metrics"]["sharpe"] = excess_sharpe(book["returns"], safe, p["year"])
+    return dict(strategy=strategy, benchmark=reference, market_share=share, strategy_share=kept,
+                scored_returns=scored.tolist(),
+                sharpe_gain=strategy["metrics"]["sharpe"]-reference["metrics"]["sharpe"],
+                excess_growth=growth(scored, p["year"])-growth(reference["returns"], p["year"]))
 
 
 def evaluate(protocol, data, source, spec):
@@ -168,21 +216,28 @@ def evaluate(protocol, data, source, spec):
         exec(code, namespace)
         return namespace["fit"](history[:fit], parse(encode(params)), p["seed"])
 
+    def hold(weights, start):
+        def decide(days, account):
+            return weights if (len(days)-start) % p["rebalance"] == 0 else None
+        return decide
+
     trials = spec["trials"]
-    scores = [simulate(p, history, u, fit, cal, policy(t), 1)["metrics"] for t in trials]
+    safe = (simulate(p, history, u, fit, cal, hold({p["safe"]: 1.}, fit), 1)["returns"]
+            if p["safe"] else np.zeros(cal-fit))
+    scores = []
+    for params in trials:
+        book = simulate(p, history, u, fit, cal, policy(params), 1)
+        book["metrics"].pop("sortino", None)
+        book["metrics"]["sharpe"] = excess_sharpe(book["returns"], safe, p["year"])
+        scores.append(book["metrics"])
     chosen = max(range(len(scores)), key=lambda i: scores[i][p["selection"]])
     results = {}
     for scale in (1, 2):
-        def benchmark(days, account):
-            return p["benchmark"] if (len(days)-cal) % p["rebalance"] == 0 else None
-
         def score(decide):
             return simulate(p, history, u, cal, len(history), decide, scale, True)
 
-        strategy = score(policy(trials[chosen]))
-        reference = score(benchmark)
-        results[str(scale)] = dict(strategy=strategy, benchmark=reference,
-                                   excess_growth=strategy["metrics"]["cagr"]-reference["metrics"]["cagr"])
+        results[str(scale)] = against_equal_risk(
+            p, score(policy(trials[chosen])), lambda weights: score(hold(weights, cal)))
     return dict(calibration=scores, chosen=chosen, dates=u.panel.dates[cal:], evaluation=results)
 
 
@@ -218,7 +273,46 @@ def checked(path, expected):
     return body
 
 
-def freeze(root, protocol, idea):
+def attempt_record(manifest, key):
+    """What was tried on which market and dates. The engine is excluded on purpose:
+    rerunning one idea after an engine edit is not a new attempt, and old attempts still count."""
+    lane, spec = manifest["lane"], manifest["spec"]
+    p = lane["protocol"]
+    return dict(event="declared", id=key, group=manifest["group"],
+                attempt=digest(encode([p, lane["data"], manifest["idea"]])),
+                author=spec["author"], name=spec["name"], hypothesis=spec["hypothesis"],
+                kind=p["kind"], symbols=p["symbols"], after=p["calibration_end"],
+                end=p["evaluation_end"], trials=len(spec["trials"]))
+
+
+def remember(history, record):
+    """Append once to the tracked history. Invented-data runs are software checks, so skip them."""
+    if record["kind"] == "synthetic":
+        return
+    history.parent.mkdir(parents=True, exist_ok=True)
+    line = encode(record)+b"\n"
+    with history.open("a+b") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        if line not in f.readlines():
+            f.write(line)
+            f.flush()
+            os.fsync(f.fileno())
+
+
+def attempts_like(root, history, this):
+    """Every distinct attempt, finished or not, on shared symbols and overlapping scored dates."""
+    records = [attempt_record(manifest_at(root, f.parent.name), f.parent.name)
+               for f in root.glob("*/manifest.json")]
+    if history.exists():
+        records += [r for r in map(parse, history.read_bytes().splitlines())
+                    if r["event"] == "declared"]
+    return {r["attempt"] for r in records if r["kind"] == this["kind"]
+            and set(r["symbols"]) & set(this["symbols"])
+            and r["after"] < this["end"] and this["after"] < r["end"]}
+
+
+def freeze(root, protocol, idea, history=HISTORY):
     config = parse(protocol.read_bytes())
     data = (protocol.parent/config.pop("data")).read_bytes()
     validate(config, parse(data))
@@ -237,6 +331,7 @@ def freeze(root, protocol, idea):
     lane = dict(protocol=config, data=digest(data), engine=engine())
     manifest = dict(lane=lane, group=digest(encode(lane)), idea=digest(source), spec=spec)
     key = digest(encode(manifest))
+    remember(history, attempt_record(manifest, key))
     publish(root/"objects"/manifest["idea"], source)
     publish(root/"objects"/lane["data"], data)
     publish(root/key/"manifest.json", encode(manifest))
@@ -249,8 +344,24 @@ def manifest_at(root, key):
     return parse(checked(root/key/"manifest.json", key))
 
 
-def run(root, key, verify=False):
+@contextmanager
+def time_limit(seconds):
+    def stop(*_):
+        raise OutOfTime(f"stopped after {seconds} seconds")
+
+    previous = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def run(root, key, verify=False, history=HISTORY, limit=900):
     manifest = manifest_at(root, key)
+    declared = attempt_record(manifest, key)
+    remember(history, declared)
     lane = manifest["lane"]
     folder = root/key
     # Serialize heavy jobs sharing this store on the small research host.
@@ -271,7 +382,8 @@ def run(root, key, verify=False):
                 raise ValueError("engine changed since freeze")
             data = checked(root/"objects"/lane["data"], lane["data"])
             source = checked(root/"objects"/manifest["idea"], manifest["idea"])
-            report = evaluate(lane["protocol"], data, source, manifest["spec"])
+            with time_limit(limit):
+                report = evaluate(lane["protocol"], data, source, manifest["spec"])
             body = encode(report)
             if verify:
                 if body != encode(read_result(folder)):
@@ -281,8 +393,17 @@ def run(root, key, verify=False):
                 publish(receipt, encode(dict(id=key, sha256=digest(body))))
         except BaseException as error:
             publish(attempt/"failure.json", encode(dict(error=repr(error))))
+            if not verify:
+                remember(history, dict(event="failed", id=key, kind=declared["kind"],
+                                       error=repr(error)[:300]))
             raise
         publish(attempt/"success.json", encode(dict(sha256=digest(body))))
+        if not verify:
+            remember(history, dict(event="finished", id=key, kind=declared["kind"],
+                                   report=digest(body), **{
+                f"{name}_{cost}": report["evaluation"][k][name]
+                for k, cost in (("1", "normal_cost"), ("2", "double_cost"))
+                for name in ("excess_growth", "sharpe_gain")}))
         return report
 
 
@@ -306,7 +427,7 @@ def inventory(root):
                    complete=(folder/"result.json").exists())
 
 
-def compare(root, key):
+def compare(root, key, history=HISTORY):
     manifest = manifest_at(root, key)
     p = manifest["lane"]["protocol"]
     if engine() != manifest["lane"]["engine"]:
@@ -319,23 +440,33 @@ def compare(root, key):
     for item in done:
         report = read_result(root/item["id"])
         result = report["evaluation"]["1"]
-        pairs.append([result[k]["returns"] for k in ("strategy", "benchmark")])
+        pairs.append([result["scored_returns"], result["benchmark"]["returns"]])
         metrics = result["strategy"]["metrics"]
         item.update(chosen=report["chosen"], growth=metrics["cagr"], drawdown=metrics["max_drawdown"],
-                    sharpe=metrics["sharpe"], gain=result["excess_growth"],
+                    sharpe=metrics["sharpe"], gain=result["excess_growth"], sharpe_gain=result["sharpe_gain"],
                     double_gain=report["evaluation"]["2"]["excess_growth"])
     x = np.asarray(pairs)
     index = next(i for i, r in enumerate(done) if r["id"] == key)
     stats = family_test(x[:, 0], x[:, 1], index, block=p["block"], seed=p["seed"],
                         annualization=p["year"])
+    # Finished ideas in this group are corrected jointly. Every other attempt on this market
+    # has no comparable returns, so charge its full chance of a lucky pass (union bound).
+    finished = {attempt_record(manifest_at(root, r["id"]), r["id"])["attempt"] for r in done}
+    tried = attempts_like(root, history, attempt_record(manifest, key))
+    others = len(tried-finished)
     return dict(protocol=p, entries=entries, selected_id=key, completed_finalists=stats,
+                attempts_on_this_market=len(tried),
+                adjusted_p=min(1., stats["family_p"]+others*stats["single_p"]),
                 declared_trials=sum(r["trials"] for r in entries),
-                warning="Exploratory. Correction covers completed finalists in this group only.")
+                warning="Exploratory. adjusted_p counts recorded attempts on overlapping symbols "
+                        "and dates. It cannot see unrecorded searches or earlier studies.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--store", type=Path, default=Path("data/agent_lab"))
+    parser.add_argument("--history", type=Path, default=HISTORY)
+    parser.add_argument("--limit", type=float, default=900, help="seconds allowed per run")
     commands = parser.add_subparsers(dest="action", required=True)
     register = commands.add_parser("freeze")
     register.add_argument("protocol", type=Path)
@@ -346,14 +477,15 @@ def main():
     args = parser.parse_args()
     root = args.store
     if args.action == "freeze":
-        print(freeze(root, args.protocol, args.idea))
+        print(freeze(root, args.protocol, args.idea, args.history))
         return
     if args.action == "list":
         output = list(inventory(root))
     elif args.action == "compare":
-        output = compare(root, args.id)
+        output = compare(root, args.id, args.history)
     else:
-        report = run(root, args.id, verify=args.action == "verify")
+        report = run(root, args.id, verify=args.action == "verify",
+                     history=args.history, limit=args.limit)
         output = dict(id=args.id, chosen=report["chosen"], report=str(root/args.id/"report.json"),
                       growth_gaps={k: v["excess_growth"] for k, v in report["evaluation"].items()})
     print(json.dumps(output, indent=2, allow_nan=False))
