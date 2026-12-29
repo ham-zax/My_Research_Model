@@ -135,12 +135,14 @@ def reconcile(universe: SpotUniverse, book: SpotLedger) -> None:
     cash = book.initial_cash + np.cumsum(payout - trade_debits)
     units = np.cumsum(book.fills - retired, axis=0)
     equity = cash + (units * panel.close).sum(axis=1)
+    # Cash can be zero in a large account, so scale rounding error to the account.
+    rounding = max(1e-9, 1e-13 * float(np.max(book.equity)))
     for label, actual, expected in (
         ("cash", book.cash, cash), ("units", book.units, units), ("equity", book.equity, equity),
         ("compounded wealth", book.equity, book.initial_cash * np.cumprod(1 + book.daily_returns)),
     ):
         if (not np.isfinite(actual).all() or np.any(actual < 0)
-                or not np.allclose(actual, expected, rtol=1e-10, atol=1e-9)):
+                or not np.allclose(actual, expected, rtol=1e-10, atol=1e-9 if label == "units" else rounding)):
             raise ValueError(f"unreconciled {label}")
     if (np.any(book.fees < 0) or np.any(book.fills[~universe.observed] != 0)
             or np.any(book.fills * book.requested < 0)

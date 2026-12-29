@@ -152,3 +152,16 @@ def test_whole_study_runs_offline_and_is_recorded_once(tmp_path, monkeypatch):
     a, b = (lab.record(report, tmp_path) for _ in range(2))
     assert a == b and len((tmp_path/"registry.jsonl").read_text().splitlines()) == 1
     assert json.loads(a.read_text())["failed"] == report["failed"]
+
+
+def test_large_account_reconciles_but_a_lost_cent_is_caught():
+    from mfsm_sim.spot_replay import fund_universe, reconcile, run_spot_replay
+    p, v = market(n=2300)
+    u = fund_universe(p)
+    w = np.column_stack((lab.rule_targets(p, v, lab.Rule()), np.zeros(p.n_days)))
+    book = run_spot_replay(u, w, initial_cash=1e8, participation=.01, friction=lab.FRICTION)
+    day = int(np.flatnonzero(book.cash < 1e-6)[-1])
+    cash = book.cash.copy()
+    cash[day] += .01
+    with pytest.raises(ValueError, match="unreconciled cash"):
+        reconcile(u, replace(book, cash=cash))
