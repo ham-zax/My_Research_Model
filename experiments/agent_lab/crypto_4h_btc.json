@@ -1,0 +1,26 @@
+{
+  "data": "../../data/agent_lab/crypto_4h_btc.json",
+  "source": "Binance spot 4h UTC BTCUSDT klines plus 8h Binance perpetual funding prints, strictly causal at each 4h close.",
+  "kind": "historical",
+  "symbols": [
+    "BTC"
+  ],
+  "market": {
+    "BTC": 1.0
+  },
+  "safe": null,
+  "year": 2190,
+  "fit_end": "2021-06-30T20:00",
+  "calibration_end": "2022-12-31T20:00",
+  "evaluation_end": "2026-11-20T00:00",
+  "capital": 10000,
+  "delay": 2,
+  "participation": 0.01,
+  "fee_bps": 25,
+  "spread_bps": 10,
+  "panic": 0,
+  "rebalance": 180,
+  "selection": "sharpe",
+  "block": 180,
+  "seed": 42
+}
