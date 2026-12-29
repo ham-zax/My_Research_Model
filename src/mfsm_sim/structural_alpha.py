@@ -25,9 +25,13 @@ def decompose_overnight_intraday(panel: SpotMarketPanel) -> tuple[np.ndarray, np
     (1 + r_total[t]) == (1 + r_overnight[t]) * (1 + r_intraday[t]).
     """
     total = panel.returns()
-    intraday = panel.raw_close / np.maximum(1e-9, panel.open) - 1.0
+    for prices in (panel.open, panel.raw_close):
+        if prices.shape != total.shape or not np.isfinite(prices).all() or np.any(prices <= 0):
+            raise ValueError("open and raw close prices must be aligned, finite and positive")
+    intraday_factor = panel.raw_close / panel.open
+    intraday = intraday_factor - 1.0
     intraday[0] = 0.0
-    overnight = (1.0 + total) / np.maximum(1e-9, 1.0 + intraday) - 1.0
+    overnight = (1.0 + total) / intraday_factor - 1.0
     overnight[0] = 0.0
     return overnight, intraday
 

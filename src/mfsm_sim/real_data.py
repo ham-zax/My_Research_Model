@@ -57,7 +57,10 @@ class SpotMarketPanel:
 
     def returns(self) -> np.ndarray:
         """Daily simple total returns (T, N), with row 0 = 0.0."""
-        rets = np.zeros_like(self.close)
+        if (self.close.shape != (self.n_days, self.n_assets)
+                or not np.isfinite(self.close).all() or np.any(self.close <= 0)):
+            raise ValueError("close prices must be aligned, finite and positive")
+        rets = np.zeros_like(self.close, dtype=float)
         rets[1:] = self.close[1:] / self.close[:-1] - 1.0
         return rets
 

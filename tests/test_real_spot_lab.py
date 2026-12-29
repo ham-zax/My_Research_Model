@@ -1,5 +1,7 @@
 """Tests for the real-market spot-only backtester, PCA stress, and long-only invariants."""
 
+from datetime import date, timedelta
+
 import numpy as np
 import pytest
 
@@ -17,7 +19,7 @@ def _synthetic_panel(n_days: int = 420) -> SpotMarketPanel:
     rng = np.random.default_rng(42)
     symbols = ("SPY", "QQQ", "IWM", "EFA", "EEM", "GLD", "XLK", "XLE", "TIP", "IEF", "SHY")
     n = len(symbols)
-    dates = tuple(f"2020-{(i // 28) % 12 + 1:02d}-{i % 28 + 1:02d}" for i in range(n_days))
+    dates = tuple((date(2020, 1, 1) + timedelta(days=i)).isoformat() for i in range(n_days))
     # Distinct deterministic trends + realistic noise
     drifts = np.array([0.0005, 0.0007, 0.0003, 0.0002, -0.0001, 0.0004, 0.0006, 0.0002, 0.0001, 0.0001, 0.00005])
     vols = np.array([0.01, 0.013, 0.012, 0.01, 0.012, 0.009, 0.013, 0.014, 0.004, 0.004, 0.001])

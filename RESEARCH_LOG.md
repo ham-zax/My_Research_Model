@@ -331,6 +331,15 @@ Take the **three biggest Behavioral World v2 winners** straight onto real histor
 
 - **Next Step / Revert Note:** Self-contained, revertible commit. Next: Milestone #3 — Crypto-First Structural Alpha Lab (adapting Quiet Cousin supply-chain/ecosystem lead-lag, Leveraged-ETF / perp-plumbing closing flows, and Polymarket / options-radar macro signals directly to spot crypto!).
 
+## Entry #008 — Spot engine correctness before market testing (2026-12-29)
+
+- **Git** — Base `0f657872d51599eb28311aea43c7b3d2499c9419`. Milestone `fix(spot): isolate evaluation dates, charge fees before returns and remove regime lookahead`.
+- **Goal** — Each evaluated day must count once. Wealth must match a hand ledger regardless of quote units. A future crash must leave earlier market labels unchanged. Any mismatch falsifies the corresponding check.
+- **Literature** — None. Accounting identities and synthetic counterexamples only.
+- **Changes** — Split at the first held-out date, exclude warmup from evaluation and fee summaries, report opening cash, and deduct fees before investing. Reject invalid prices, dates and costs. Preserve fractional returns and tiny quote ratios. Calibrate daily labels using earlier windows, sample only observed regimes, track regime changes within a block, check radar alignment and keep weekends in extended crypto paths.
+- **Evidence** — Previously five days counted as six, $1 grew to $1.98 instead of $1.96 after a two-leg 2% charge followed by a doubling, and a crash after day 200 changed day 24. Flat prices received crisis labels. All 44 focused checks and 526 tests including the existing crypto work passed in synthetic/offline testing. Six comparisons to the base revision preserved fee-free close and fee-bearing next-open wealth within 2.5 × 10⁻¹⁵. No market performance, tail risk or new edge evaluated.
+- **Next / revert** — Recompute affected backtests before comparison. Earlier closing-cost results, split statistics and simulated paths are not directly comparable. The simple engine retains its two-leg turnover convention, while the realistic engine charges no spread on uninvested cash. Use next-open fills when the signal needs the final close. Revert this milestone as one commit.
+
 
 
 

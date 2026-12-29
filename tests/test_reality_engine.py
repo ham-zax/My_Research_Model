@@ -1,5 +1,7 @@
 """Tests for the 2019–2026 Alternate-History Reality Engine, Panic Slippage & Overnight Gap Risk."""
 
+from datetime import date, timedelta
+
 import numpy as np
 import pytest
 
@@ -7,6 +9,7 @@ from mfsm_sim.real_data import SpotMarketPanel
 from mfsm_sim.reality_engine import (
     FrictionConfig,
     calibrate_reality_model,
+    classify_market_regimes,
     compute_reality_diagnostics,
     generate_alternate_history,
     run_realistic_spot_backtest,
@@ -46,6 +49,41 @@ def _mock_crisis_panel(n_days: int = 320):
     vix3m[150:165] = 32.0
     radar = VolatilityRadarPanel(dates=dates, vix=vix, vix3m=vix3m)
     return panel, radar
+
+
+def test_regime_labels_cannot_change_when_a_future_crash_is_added():
+    panel, _ = _mock_crisis_panel()
+    original = classify_market_regimes(panel, "SPY")
+    panel.close[200:, 0] *= np.geomspace(1., .001, panel.n_days - 200)
+    changed = classify_market_regimes(panel, "SPY")
+    assert changed[:200] == original[:200]
+    assert "CRISIS_PANIC" in original[150:160]
+
+
+def test_flat_history_does_not_generate_fictitious_crises():
+    panel, radar = _mock_crisis_panel()
+    panel.close[:] = panel.open[:] = 100.
+    model = calibrate_reality_model(panel, anchor_symbol="SPY", radar=radar)
+    assert set(model.regime_labels) == {"CALM_BULL"}
+    assert not model.regime_indices["CRISIS_PANIC"].size
+    np.testing.assert_array_equal(model.transition_matrix[:, 0], 1.)
+    _, _, labels = generate_alternate_history(model, n_days=60, seed=4)
+    assert set(labels) == {"CALM_BULL"}
+
+
+def test_extended_crypto_histories_keep_weekends_and_daily_dates():
+    panel, _ = _mock_crisis_panel()
+    model = calibrate_reality_model(panel, anchor_symbol="SPY", trading_days_per_year=365)
+    sim, _, _ = generate_alternate_history(model, n_days=730, seed=8)
+    days = [date.fromisoformat(d) for d in sim.dates]
+    assert all(b - a == timedelta(days=1) for a, b in zip(days, days[1:]))
+
+
+def test_misaligned_radar_is_rejected_at_calibration():
+    panel, radar = _mock_crisis_panel()
+    shifted = VolatilityRadarPanel(radar.dates[::-1], radar.vix, radar.vix3m)
+    with pytest.raises(ValueError, match="radar"):
+        calibrate_reality_model(panel, anchor_symbol="SPY", radar=shifted)
 
 
 def test_alternate_history_is_deterministic_finite_and_preserves_gaps_and_radar():

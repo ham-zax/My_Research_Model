@@ -1,15 +1,16 @@
-"""Leakage-free, long-only spot portfolio backtester with explicit l1 turnover costs.
+"""Long-only spot portfolio backtester with explicit L1 turnover costs.
 
 Follows the long-only cash-simplex accounting of arXiv:2611.14699v1 (Nov 2026):
   - Weights w_t live on the unit simplex: w_i >= 0, sum(w_t) == 1.0 (cash is an explicit asset).
-  - Weights decided from data through close of day t execute at close of day t (earning
-    day t+1's return), strictly preventing lookahead bias.
+  - Idealized close fills earn day t+1's return. For a signal requiring the final
+    close, use next-open execution in the reality engine to model the delay.
   - Portfolio weights drift naturally between rebalances; transaction cost c * ||w_t - w_drifted||_1
     is charged on every dollar of actual turnover.
 """
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import dataclass
 from math import sqrt
 import numpy as np
@@ -24,9 +25,34 @@ class BacktestResult:
     equity: np.ndarray          # Wealth curve starting at 1.0
     daily_returns: np.ndarray   # Net daily returns after transaction costs
     weights: np.ndarray         # Target weights (T, N_assets_plus_cash)
-    turnover: np.ndarray        # Daily one-way l1 turnover (0..2)
+    turnover: np.ndarray        # L1 change across both legs, including cash (0..2)
     cash_weight: np.ndarray     # Fraction parked in cash / safe reserve each day
     metrics: dict
+
+
+def _validate_spot_inputs(
+    name: str, panel: SpotMarketPanel, weights: np.ndarray, cash_col_index: int | None,
+) -> None:
+    days, assets = len(panel.dates), len(panel.symbols)
+    if not days or any(a >= b for a, b in zip(panel.dates, panel.dates[1:])):
+        raise ValueError(f"{name}: dates must be nonempty and strictly increasing")
+    if weights.shape not in ((days, assets), (days, assets + 1)):
+        raise ValueError(f"{name}: weights must match panel days and assets plus optional cash")
+    if cash_col_index is not None and not 0 <= cash_col_index < weights.shape[1]:
+        raise ValueError(f"{name}: cash column out of range")
+    if not np.isfinite(weights).all():
+        raise ValueError(f"{name}: non-finite weights")
+    if np.any(weights < -1e-9):
+        raise ValueError(f"{name}: negative weight detected (shorting is forbidden)")
+    if np.any(np.abs(weights.sum(axis=1) - 1.0) > 1e-5):
+        raise ValueError(f"{name}: weights must sum to 1.0 on every day")
+
+
+def _after_cost_return(gross: float, cost: float) -> float:
+    """Fees leave the account at execution, before returns accrue."""
+    if not 0 <= cost < 1:
+        raise ValueError("trading costs must be nonnegative and leave positive capital")
+    return gross - cost * (1.0 + gross)
 
 
 def compute_metrics(
@@ -43,8 +69,8 @@ def compute_metrics(
         i for i, d in enumerate(dates)
         if (start_date is None or d >= start_date) and (end_date is None or d <= end_date)
     ]
-    if len(idx) < 2:
-        return {"days": len(idx)}
+    if not idx:
+        return {"days": 0}
     r = daily_returns[idx]
     to = turnover[idx]
     cw = cash_weight[idx]
@@ -123,26 +149,13 @@ def run_simplex_backtest(
     If ``target_weights`` has shape ``(T, N + 1)``, the final column is pure 0%-yield spot cash
     (used when no cash ETF like SHY exists, e.g., USDT in spot crypto).
     """
+    _validate_spot_inputs(name, panel, target_weights, cash_col_index)
+    if not np.isfinite(cost_bps) or cost_bps < 0:
+        raise ValueError("cost_bps must be finite and nonnegative")
     rets = panel.returns()
     t_len, n_assets = rets.shape
-    if target_weights.shape[0] != t_len:
-        raise ValueError("target_weights row count must match panel days")
-    if target_weights.shape[1] == n_assets:
-        asset_rets = rets
-        extra_cash = False
-    elif target_weights.shape[1] == n_assets + 1:
-        asset_rets = np.hstack([rets, np.zeros((t_len, 1), dtype=float)])
-        extra_cash = True
-    else:
-        raise ValueError("target_weights columns must be N or N+1")
-
-    if np.any(~np.isfinite(target_weights)):
-        raise ValueError(f"{name}: non-finite weights detected")
-    if np.any(target_weights < -1e-9):
-        raise ValueError(f"{name}: negative weight detected (shorting is forbidden)")
-    row_sums = target_weights.sum(axis=1)
-    if np.any(np.abs(row_sums - 1.0) > 1e-5):
-        raise ValueError(f"{name}: weights must sum to 1.0 on every day")
+    extra_cash = target_weights.shape[1] == n_assets + 1
+    asset_rets = np.column_stack((rets, np.zeros(t_len))) if extra_cash else rets
 
     cost_rate = cost_bps / 10_000.0
     net_rets = np.zeros(t_len, dtype=float)
@@ -154,6 +167,7 @@ def run_simplex_backtest(
     current_w = np.zeros(asset_rets.shape[1], dtype=float)
     if cash_idx is not None:
         current_w[cash_idx] = 1.0
+        cash_w[0] = 1.0
     else:
         current_w = target_weights[0].copy()
 
@@ -168,7 +182,7 @@ def run_simplex_backtest(
 
         # Day t+1 gross return earned by weights held overnight into t+1
         gross = float(np.dot(desired, asset_rets[t + 1]))
-        net_rets[t + 1] = gross - tc
+        net_rets[t + 1] = _after_cost_return(gross, tc)
 
         # Drift weights organically after day t+1 returns
         grown = desired * (1.0 + asset_rets[t + 1])
@@ -178,23 +192,15 @@ def run_simplex_backtest(
         else:
             current_w = desired.copy()
 
-    # Slice metrics starting from eval_start_date so warmup windows don't distort stats.
-    full_metrics = compute_metrics(
-        panel.dates, net_rets, turnover, cash_w,
-        trading_days_per_year=trading_days_per_year,
-        start_date=eval_start_date,
-    )
-    in_sample_metrics = compute_metrics(
-        panel.dates, net_rets, turnover, cash_w,
-        trading_days_per_year=trading_days_per_year,
-        start_date=eval_start_date,
-        end_date=oos_split_date,
-    )
-    oos_metrics = compute_metrics(
-        panel.dates, net_rets, turnover, cash_w,
-        trading_days_per_year=trading_days_per_year,
-        start_date=oos_split_date,
-    )
+    # The split belongs only to evaluation, including when it falls on a trading day.
+    start = bisect_left(panel.dates, eval_start_date)
+    split = bisect_left(panel.dates, oos_split_date, lo=start)
+
+    def metrics_for(rows: slice) -> dict:
+        return compute_metrics(
+            panel.dates[rows], net_rets[rows], turnover[rows], cash_w[rows],
+            trading_days_per_year=trading_days_per_year,
+        )
 
     equity = np.cumprod(1.0 + net_rets)
     return BacktestResult(
@@ -206,8 +212,8 @@ def run_simplex_backtest(
         turnover=turnover,
         cash_weight=cash_w,
         metrics={
-            "full": full_metrics,
-            "in_sample": in_sample_metrics,
-            "out_of_sample": oos_metrics,
+            "full": metrics_for(slice(start, None)),
+            "in_sample": metrics_for(slice(start, split)),
+            "out_of_sample": metrics_for(slice(split, None)),
         },
     )

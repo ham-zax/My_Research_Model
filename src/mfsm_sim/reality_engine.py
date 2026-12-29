@@ -15,10 +15,11 @@ alternate timelines via Markov-switching contiguous cross-asset block bootstrap:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, timedelta
 from math import sqrt
 import numpy as np
 
-from .real_backtest import BacktestResult, compute_metrics
+from .real_backtest import BacktestResult, _after_cost_return, _validate_spot_inputs, compute_metrics
 from .real_data import SpotMarketPanel
 from .structural_alpha import decompose_overnight_intraday
 from .structural_data import VolatilityRadarPanel
@@ -40,8 +41,11 @@ class FrictionConfig:
     def __post_init__(self) -> None:
         if self.execution_mode not in ("next_open", "close"):
             raise ValueError("execution_mode must be 'next_open' or 'close'")
-        if self.base_fee_bps < 0 or self.base_spread_bps < 0 or self.panic_slippage_mult < 0:
-            raise ValueError("friction parameters must be nonnegative")
+        rates = (self.base_fee_bps, self.base_spread_bps, self.panic_slippage_mult)
+        if not all(np.isfinite(r) and r >= 0 for r in rates):
+            raise ValueError("friction parameters must be finite and nonnegative")
+        if not np.isfinite(self.max_panic_multiplier) or self.max_panic_multiplier < 1:
+            raise ValueError("panic spread cap must be finite and at least one")
 
 
 @dataclass(frozen=True)
@@ -117,23 +121,20 @@ def classify_market_regimes(
         vol21[t] = float(np.std(rets[s21 : t + 1], ddof=0) * sqrt(trading_days_per_year))
         ret21[t] = float(close[t] / close[max(0, t - 21)] - 1.0)
         peak63 = float(np.max(close[max(0, t - 62) : t + 1]))
-        dd63[t] = float(close[t] / max(1e-9, peak63) - 1.0)
+        dd63[t] = float(close[t] / peak63 - 1.0)
 
-    # Asset-class adaptive thresholds (works cleanly for both US equities and high-vol crypto)
-    vol_panic = float(np.quantile(vol21[21:], 0.88))
-    ret_mania = float(np.quantile(ret21[21:], 0.80))
-    dd_panic = float(np.quantile(dd63[21:], 0.10))
-    dd_bear = float(np.quantile(dd63[21:], 0.30))
-
-    labels: list[str] = []
-    for t in range(t_len):
-        if t < 21:
-            labels.append("CALM_BULL")
-        elif vol21[t] >= vol_panic or dd63[t] <= dd_panic:
+    # Compare only to completed 21-day windows strictly before today's close.
+    # A zero-volatility market at its high cannot be in a panic or drawdown.
+    labels = ["CALM_BULL"] * min(t_len, 22)
+    for t in range(22, t_len):
+        vol_panic = np.quantile(vol21[21:t], 0.88)
+        ret_mania = np.quantile(ret21[21:t], 0.80)
+        dd_panic, dd_bear = np.quantile(dd63[21:t], (0.10, 0.30))
+        if (vol21[t] > 0 and vol21[t] >= vol_panic) or (dd63[t] < 0 and dd63[t] <= dd_panic):
             labels.append("CRISIS_PANIC")
-        elif ret21[t] >= ret_mania and dd63[t] > dd_bear:
+        elif ret21[t] > 0 and ret21[t] >= ret_mania and dd63[t] >= dd_bear:
             labels.append("MELT_UP_MANIA")
-        elif ret21[t] < -0.015 or dd63[t] <= dd_bear:
+        elif ret21[t] < -0.015 or (dd63[t] < 0 and dd63[t] <= dd_bear):
             labels.append("SLOW_BEAR_GRIND")
         else:
             labels.append("CALM_BULL")
@@ -148,29 +149,35 @@ def calibrate_reality_model(
     trading_days_per_year: int = 252,
     mean_block_length: int = 15,
 ) -> CalibratedRealityModel:
-    """Calibrate Markov regime transitions & block pools directly from real market data."""
+    """Estimate transitions and sampling pools from a calibration-only panel."""
+    if panel.n_days < 2:
+        raise ValueError("calibration requires at least two days")
+    if radar is not None and (
+        radar.dates != panel.dates or radar.vix.shape != (panel.n_days,)
+        or radar.vix3m.shape != (panel.n_days,)
+    ):
+        raise ValueError("radar must align exactly with calibration dates")
     labels = classify_market_regimes(panel, anchor_symbol, trading_days_per_year)
     name_to_id = {r: i for i, r in enumerate(REALITY_REGIMES)}
 
-    # Estimate Markov transition matrix with mild Laplace smoothing so all regimes stay reachable
+    # Smooth only over regimes for which a real return can be sampled.
     counts = np.full((4, 4), 0.5, dtype=float)
     for t in range(21, len(labels) - 1):
         i = name_to_id[labels[t]]
         j = name_to_id[labels[t + 1]]
         counts[i, j] += 1.0
-    trans = counts / counts.sum(axis=1, keepdims=True)
-
     # Valid start indices per regime (exclude index 0 which has zero return)
     regime_indices: dict[str, np.ndarray] = {}
     for reg in REALITY_REGIMES:
         idxs = np.array([t for t in range(1, panel.n_days) if labels[t] == reg], dtype=int)
-        if len(idxs) == 0:
-            idxs = np.arange(1, panel.n_days, dtype=int)
+        if not idxs.size:
+            counts[:, name_to_id[reg]] = 0
         regime_indices[reg] = idxs
+    trans = counts / counts.sum(axis=1, keepdims=True)
 
     on_ret, id_ret = decompose_overnight_intraday(panel)
-    hi_over_o = np.maximum(1.0, panel.high / np.maximum(1e-9, panel.open))
-    lo_over_o = np.minimum(1.0, panel.low / np.maximum(1e-9, panel.open))
+    hi_over_o = np.maximum(1.0, panel.high / panel.open)
+    lo_over_o = np.minimum(1.0, panel.low / panel.open)
     tb_share = (
         np.clip(panel.taker_buy_volume / np.maximum(1e-9, panel.volume), 0.0, 1.0)
         if panel.taker_buy_volume is not None
@@ -209,6 +216,8 @@ def generate_alternate_history(
     """
     if n_days < 30:
         raise ValueError("n_days must be at least 30")
+    if not np.isfinite(crisis_boost) or crisis_boost < 0:
+        raise ValueError("crisis_boost must be finite and nonnegative")
     rng = np.random.default_rng(seed)
     t_hist, n_assets = model.panel.n_days, model.panel.n_assets
     p_end_block = 1.0 / max(2.0, float(model.mean_block_length))
@@ -223,6 +232,7 @@ def generate_alternate_history(
     sampled_regimes: list[str] = []
 
     # Start in a calm/empirical initial regime
+    regime_id = {label: i for i, label in enumerate(REALITY_REGIMES)}
     cur_reg = int(rng.choice(4, p=trans.mean(axis=0)))
     cursor = int(rng.choice(model.regime_indices[REALITY_REGIMES[cur_reg]]))
     for t in range(n_days):
@@ -236,6 +246,8 @@ def generate_alternate_history(
             cursor = int(rng.choice(model.regime_indices[REALITY_REGIMES[cur_reg]]))
         else:
             cursor += 1
+            # A contiguous block can cross regimes before the next jump.
+            cur_reg = regime_id[model.regime_labels[cursor]]
         sampled_idx[t] = cursor
         sampled_regimes.append(model.regime_labels[cursor])
 
@@ -268,6 +280,8 @@ def generate_alternate_history(
     # Reuse calendar dates from real history if same length, else generate synthetic YYYY-MM-DD
     if n_days <= len(model.panel.dates):
         dates = model.panel.dates[-n_days:]
+    elif model.trading_days_per_year == 365:
+        dates = tuple((date(2020, 1, 1) + timedelta(days=i)).isoformat() for i in range(n_days))
     else:
         dates = tuple(f"{2020 + i // 252:04d}-{(i % 252) // 21 + 1:02d}-{(i % 21) + 1:02d}" for i in range(n_days))
 
@@ -375,33 +389,23 @@ def run_realistic_spot_backtest(
         before rebalancing, and the new weights earn day ``t+1``'s **intraday open->close** return!
       - Panic slippage widens dynamically whenever 5-day volatility exceeds 60-day baseline vol.
     """
+    next_open = friction.execution_mode == "next_open"
+    _validate_spot_inputs(name, panel, target_weights, cash_col_index)
+    if eval_start_index < 0:
+        raise ValueError("eval_start_index must be nonnegative")
     rets = panel.returns()
-    on_ret, id_ret = decompose_overnight_intraday(panel)
     t_len, n_assets = rets.shape
-
-    if target_weights.shape[0] != t_len:
-        raise ValueError("target_weights row count must match panel days")
-    if target_weights.shape[1] == n_assets:
-        full_on, full_id, full_tot = on_ret, id_ret, rets
-        extra_cash = False
-    elif target_weights.shape[1] == n_assets + 1:
-        z = np.zeros((t_len, 1), dtype=float)
-        full_on = np.hstack([on_ret, z])
-        full_id = np.hstack([id_ret, z])
-        full_tot = np.hstack([rets, z])
-        extra_cash = True
-    else:
-        raise ValueError("target_weights columns must be N or N+1")
-
-    if np.any(~np.isfinite(target_weights)):
-        raise ValueError(f"{name}: non-finite weights")
-    if np.any(target_weights < -1e-9):
-        raise ValueError(f"{name}: negative weight forbidden (spot-only)")
-    if np.any(np.abs(target_weights.sum(axis=1) - 1.0) > 1e-5):
-        raise ValueError(f"{name}: weights must sum to 1.0")
+    extra_cash = target_weights.shape[1] == n_assets + 1
+    holding_returns = rets
+    if next_open:
+        overnight, holding_returns = decompose_overnight_intraday(panel)
+        if extra_cash:
+            overnight = np.column_stack((overnight, np.zeros(t_len)))
+    if extra_cash:
+        holding_returns = np.column_stack((holding_returns, np.zeros(t_len)))
 
     # Precompute causal trailing volatility shock ratio per asset (vectorized for speed)
-    n_cols = full_tot.shape[1]
+    n_cols = holding_returns.shape[1]
     slip_bps_mat = np.full((t_len, n_cols), friction.base_fee_bps + friction.base_spread_bps, dtype=float)
     if t_len > 60:
         from numpy.lib.stride_tricks import sliding_window_view
@@ -426,53 +430,40 @@ def run_realistic_spot_backtest(
     net_rets = np.zeros(t_len, dtype=float)
     turnover = np.zeros(t_len, dtype=float)
     cash_w = np.zeros(t_len, dtype=float)
+    if cash_idx is not None:
+        cash_w[0] = 1.0
     paid_bps_list: list[float] = []
 
     for t in range(t_len - 1):
         desired = target_weights[t]
-        if friction.execution_mode == "next_open":
-            # 1. Existing holdings endure day t+1's overnight gap BEFORE rebalancing at open!
-            gap_gross = float(np.dot(current_w, full_on[t + 1]))
-            after_gap_val = current_w * (1.0 + full_on[t + 1])
-            denom_gap = float(np.sum(after_gap_val))
-            w_at_open = after_gap_val / denom_gap if denom_gap > 1e-12 else current_w.copy()
+        # Existing holdings bear the gap. At a close fill there is no pre-trade move.
+        gap_factor = 1.0
+        if next_open:
+            at_open = current_w * (1.0 + overnight[t + 1])
+            gap_factor = float(at_open.sum())
+            current_w = at_open / gap_factor
 
-            # 2. Rebalance at day t+1 open with panic slippage (using causal vol ratio through day t)
-            diffs = np.abs(desired - w_at_open)
-            l1_diff = float(np.sum(diffs))
-            tc = float(np.dot(diffs, slip_bps_mat[t] / 10_000.0))
-            if l1_diff > 1e-6:
-                paid_bps_list.append((tc / l1_diff) * 10_000.0)
+        diffs = np.abs(desired - current_w)
+        l1_diff = float(np.sum(diffs))
+        tc = float(np.dot(diffs, slip_bps_mat[t] / 10_000.0))
+        if t + 1 >= eval_start_index and l1_diff > 1e-6:
+            paid_bps_list.append((tc / l1_diff) * 10_000.0)
 
-            # 3. New target weights earn day t+1 intraday return (open -> close)
-            intra_gross = float(np.dot(desired, full_id[t + 1]))
-            net_rets[t + 1] = (1.0 + gap_gross) * (1.0 - tc) * (1.0 + intra_gross) - 1.0
-
-            grown = desired * (1.0 + full_id[t + 1])
-            denom = float(np.sum(grown))
-            current_w = grown / denom if denom > 1e-12 else desired.copy()
-        else:
-            diffs = np.abs(desired - current_w)
-            l1_diff = float(np.sum(diffs))
-            tc = float(np.dot(diffs, slip_bps_mat[t] / 10_000.0))
-            if l1_diff > 1e-6:
-                paid_bps_list.append((tc / l1_diff) * 10_000.0)
-            gross = float(np.dot(desired, full_tot[t + 1]))
-            net_rets[t + 1] = gross - tc
-
-            grown = desired * (1.0 + full_tot[t + 1])
-            denom = float(np.sum(grown))
-            current_w = grown / denom if denom > 1e-12 else desired.copy()
+        day_returns = holding_returns[t + 1]
+        gross = float(np.dot(desired, day_returns))
+        net = _after_cost_return(gross, tc)
+        net_rets[t + 1] = gap_factor * (1.0 + net) - 1.0 if next_open else net
+        grown = desired * (1.0 + day_returns)
+        current_w = grown / grown.sum()
 
         turnover[t + 1] = l1_diff
         if cash_idx is not None:
             cash_w[t + 1] = float(desired[cash_idx])
 
-    start_date = panel.dates[min(eval_start_index, t_len - 2)]
+    rows = slice(eval_start_index, None)
     full_m = compute_metrics(
-        panel.dates, net_rets, turnover, cash_w,
+        panel.dates[rows], net_rets[rows], turnover[rows], cash_w[rows],
         trading_days_per_year=trading_days_per_year,
-        start_date=start_date,
     )
     full_m["avg_effective_cost_bps"] = float(np.mean(paid_bps_list)) if paid_bps_list else 0.0
     full_m["max_effective_cost_bps"] = float(np.max(paid_bps_list)) if paid_bps_list else 0.0
