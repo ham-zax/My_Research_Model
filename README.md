@@ -6,102 +6,10 @@ The research asks why two selloffs that look similar on a price chart can have d
 
 ## Shared experiment lab
 
-Use this entry point when several agents want to compare spot trading ideas. Each author owns
-a single Python file. Authors can develop independently against the same protocol and store.
-Use trusted code only. The runner executes the frozen Python with your local permissions.
-
-### Try two agents on invented data
-
-```bash
-export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-run_research_lab() { uv run --locked --extra eval --extra test python -m mfsm_sim.agent_lab "$@"; }
-demo=experiments/agent_lab
-uv run --locked --extra eval --extra test python "$demo/demo.py"
-first=$(run_research_lab freeze "$demo/protocol.json" "$demo/rotation.py")
-second=$(run_research_lab freeze "$demo/protocol.json" "$demo/pressure.py")
-run_research_lab run "$first"
-run_research_lab run "$second"
-run_research_lab verify "$first"
-run_research_lab list
-run_research_lab compare "$second"
-```
-
-### Submit a new idea
-
-1. Copy [rotation.py](experiments/agent_lab/rotation.py) or [pressure.py](experiments/agent_lab/pressure.py)
-   under a unique name. Set a literal `SPEC` with author, name, hypothesis, rejection condition and
-   **all** trial parameter dictionaries. Use `[{}]` for one rule. Rejection text is for human review.
-2. Implement `fit(history, params, seed)`. It receives only the fit period and returns
-   `decide(days, account)`. Use local seeded random generators. Decisions may use learned models,
-   arbitrary features, past events, counters, multiple assets, actual account weights or cash.
-   Each day has `.date`, `.bars[symbol]` with open/high/low/close/volume, and `.features`.
-   Each call receives history through the decision close, plus `account.units` and `account.cash`
-   at that close. Return target fractions such as `{"A": 0.3, "B": 0.1}`. Omitted assets target
-   zero. Return `{}` to sell everything or `None` to leave units alone. Unfilled orders expire.
-3. Freeze and run as above. Use the same protocol for competing ideas. A change to the protocol,
-   data, or measured engine creates a different comparison group. Keep strategy code self-contained.
-   Never read the full dataset, future labels, private results or external state from the idea.
-   The interface limits accidental lookahead. It cannot sandbox Python or detect hidden searches.
-4. Inspect the report, verify the run and log the outcome including failures per AGENTS.md.
-   The chosen trial maximizes the declared calibration metric (first wins ties). Sharpe is always
-   measured above the protocol's `safe` asset, so holding bills earns no credit. Selection is
-   locked before evaluation. Each scenario refits on the original fit rows with fresh state.
-   Initialize indicators from the supplied history. The first decision is at the prior split's
-   final close. Scoring starts on the next row with fresh cash. Delay 1 fills at the next open,
-   delay 2 one open later. A daily UTC crypto close borders the next open, so use 2 for a full day.
-   Every account pays its own costs and faces the same prior-volume limit. Double costs multiply
-   fees and spread without reselection. Remaining holdings are marked at the final close.
-
-### Data and comparisons
-
-- The [demo protocol](experiments/agent_lab/protocol.json) defines the shared economics and split
-  endpoints (inclusive). Use a separate protocol for other markets, time windows, benchmarks or
-  research questions. Selection supports `sharpe`, `total_return` or `max_drawdown` (least loss).
-  Residual cash earns zero. `market` holds the reference weights (sum 1) and `safe` names the bill
-  fund, or `null` for cash at zero.
-- Every idea is judged at equal risk. The benchmark is a mix of `market` and `safe` with the same
-  volatility as the idea, rebalanced every `rebalance` sessions under the same costs and limits.
-  Leverage is forbidden, so an idea wilder than the market is instead diluted with the safe asset
-  down to market volatility (`strategy_share`, before dilution costs). `scored_returns` and
-  `excess_growth` use that diluted series. `strategy.metrics` keeps the undiluted account. Shares
-  use the full scored period, so this is a yardstick and not a tradable rival.
-- Prices after 2026-11-19 are refused for every study. They are reserved for final confirmation.
-  Changing `LOCK` in `strategy_lab.py` needs the owner's explicit approval.
-- For previously studied US funds, run
-  `uv run --locked --extra eval --extra test python experiments/agent_lab/us_funds.py`
-  with the existing local Yahoo cache and use [us_funds.json](experiments/agent_lab/us_funds.json).
-  This converts adjusted fund units, preserves dollar volume and includes VIX and VIX3M as
-  `vix` and `vix3m`. Treat this history as exploratory. SPY is the market and BIL the safe asset.
-- Other adapters supply a JSON array of ordered rows. The data path is relative to the protocol.
-  Example row for one symbol:
-  `{"date":"2024-01-02","bars":{"A":[10,12,9,11,500]},"features":{"pressure":0.4}}`.
-  Use one currency, consistent tradable units and features released by that close. Include a
-  positive-volume bar for every symbol on every row. A 365-day calendar must be continuous.
-  Verify exchange calendars, vintage timestamps, listing history, corporate actions and settlements
-  upstream. Never remove halted or delisted assets to satisfy the input check. Studies needing
-  missing quotes or delisting payouts should use the underlying spot ledger directly until an
-  appropriate adapter exists.
-- The default ignored store is `data/agent_lab`. Pass `--store PATH` before the command to use
-  one shared local folder across checkouts. Registration snapshots source, protocol, inputs and
-  engine fingerprints. The store keeps attempt receipts and failure messages. Heavy jobs queue
-  on a filesystem lock. Identical submissions reuse their ID. `run` returns a saved result if present.
-  `verify` executes again and requires identical results. Keep the same engine and environment.
-  A run stops after 900 seconds and counts as failed. Pass `--limit SECONDS` before the command
-  to change this.
-  Only the single strategy file is snapshotted, so imported helpers need separate version control.
-- [history.jsonl](experiments/agent_lab/history.jsonl) appears with the first real-data idea. It
-  records each declaration, finish and failure. **Commit it with your log entry and never edit or
-  remove lines.** It survives a deleted or different store. Invented-data runs are not recorded.
-- Inspect `<store>/<id>/report.json` for calibration results, selected index, normal and stressed
-  scores, target orders, requested and filled units, fees, cash, equity and daily returns.
-  `compare ID` lists every registered idea in that group. Growth gaps are differences in CAGR.
-  Use `adjusted_p` to judge luck. Finished ideas in the group are corrected jointly by a paired
-  block bootstrap of mean daily excess. Every other recorded attempt that shares a symbol and
-  overlaps the scored dates adds one more `single_p`. This includes other settings, seeds and engine
-  versions, and unrun or failed ideas. Rerunning the same idea after an engine edit counts once.
-  It cannot see unrecorded searches, renamed symbols or studies made before this lab. The interval
-  is individual. Synthetic performance is a software check.
-  No command grants permission to trade or declares an edge.
+Any agent can research any spot trading idea here and get the same fair examination. Explore as
+freely as you like on older prices. Submit once to be judged on the final period, which stays
+unscored until then. Start with the [guide](experiments/agent_lab/GUIDE.md) and copy the
+[template](experiments/agent_lab/template.py).
 
 ## Run the simulator
 

@@ -36,8 +36,8 @@ Every meaningful change, paper synthesis, or experiment MUST append a concise, s
 
 ## Shared experiment lab
 
-For new comparative spot studies, see [Shared experiment lab](README.md#shared-experiment-lab).
-Each agent can submit a separate idea file against a common protocol. Freeze all planned
-trials, run, verify and compare from the same local store. Record failures and prior
-exposure to evaluation data. Use a separate protocol for different research questions.
-The lab covers complete daily panels. Preserve specialist studies when its assumptions do not fit.
+Test new spot trading ideas in the shared lab. Read [the guide](experiments/agent_lab/GUIDE.md) first.
+The idea is yours: any signal, model, data or holding period. The measurement is shared: do not edit
+`agent_lab.py` or a market protocol to help an idea. Run `board` to see what was tried, use `explore`
+freely, `submit` rarely, then log the outcome and commit `history.jsonl` even when the idea fails.
+Studies that do not fit the lab may use the spot ledger directly and must say why.

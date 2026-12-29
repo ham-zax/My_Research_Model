@@ -1,0 +1,22 @@
+{
+  "data": "../../data/agent_lab/crypto.json",
+  "source": "Binance spot daily UTC in USDT: survivors plus known collapses, chosen with hindsight.",
+  "kind": "historical",
+  "symbols": ["BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "AVAX", "LINK", "ATOM", "ENS", "SAND", "STRK", "WIF", "ACT", "OM", "FTT", "FTT_2", "LUNA", "LUNA_2"],
+  "market": {"BTC": 1.0},
+  "safe": null,
+  "year": 365,
+  "fit_end": "2021-06-30",
+  "calibration_end": "2022-12-31",
+  "evaluation_end": "2026-11-19",
+  "capital": 10000,
+  "delay": 2,
+  "participation": 0.01,
+  "fee_bps": 25,
+  "spread_bps": 10,
+  "panic": 0,
+  "rebalance": 30,
+  "selection": "sharpe",
+  "block": 30,
+  "seed": 42
+}

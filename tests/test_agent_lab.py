@@ -87,7 +87,7 @@ def test_future_changes_cannot_select_trial_or_change_prior_fills(inputs):
     first = freeze(root, file, idea)
     a = run(root, first)
     # Shock a day actually exposed. A price change while in cash is invisible.
-    position = np.cumsum(a["evaluation"]["1"]["strategy"]["filled_units"], axis=0)[:, 0]
+    position = np.cumsum(a["evaluation"]["normal"]["strategy"]["filled_units"], axis=0)[:, 0]
     shock = int(np.flatnonzero(position > 0)[-1])-len(position)
     assert -len(position) < shock < 0
     rows[shock]["bars"]["A"] = [100, 200, 100, 200, 1e5]
@@ -95,11 +95,11 @@ def test_future_changes_cannot_select_trial_or_change_prior_fills(inputs):
     other = freeze(root, file, idea)
     b = run(root, other)
     assert a["calibration"] == b["calibration"] and a["chosen"] == b["chosen"]
-    x, y = [r["evaluation"]["1"]["strategy"]["returns"] for r in (a, b)]
+    x, y = [r["evaluation"]["normal"]["strategy"]["returns"] for r in (a, b)]
     assert x[:shock] == y[:shock] and x[shock] != y[shock]
     assert len(compare(root, first)["entries"]) == 1
     run(root, freeze(root, file, EXAMPLES/"rotation.py"))
-    assert compare(root, other)["completed_finalists"]["trials"] == 2
+    assert compare(root, other)["statistics"]["trials"] == 2
 
 
 @pytest.mark.parametrize("bad", ["{'A': -1}", "{'A': .8, 'B': .3}", "{'C': .1}", "{'A': float('nan')}"])
@@ -148,7 +148,7 @@ def fit(history, params, seed):
     file.write_bytes(encode(dict(p, selection="total_return")))
     result = run(root, freeze(root, file, idea))
     assert result["chosen"] == 0
-    base, stress = [result["evaluation"][k]["strategy"] for k in ("1", "2")]
+    base, stress = [result["evaluation"][k]["strategy"] for k in ("normal", "double_cost")]
     assert base["orders"] == stress["orders"] == [["2024-06-30", [.2, 0]]]
     assert base["metrics"]["costs"] == pytest.approx(7)
     assert stress["metrics"]["costs"] == pytest.approx(14)
@@ -248,8 +248,8 @@ def test_attempts_survive_new_settings_engine_failures_and_a_deleted_store(marke
     run(root, key, history=history)
     first = compare(root, key, history)
     assert first["attempts_on_this_market"] == 5
-    stats = first["completed_finalists"]
-    assert first["adjusted_p"] == min(1, stats["family_p"]+4*stats["single_p"])
+    stats = first["statistics"]
+    assert first["chance_of_luck"] == min(1, stats["family_p"]+4*stats["single_p"])
     # Another store and a changed engine: old attempts still count, the same idea only once.
     monkeypatch.setattr(module, "engine", lambda: {"files": "edited"})
     other = root.with_name("other")
@@ -298,3 +298,40 @@ def fit(history, params, seed):
     item, = inventory(root)
     assert item["failures"] == 1 and not item["complete"]
     assert b"stopped after" in history.read_bytes()
+
+
+def test_engine_edited_by_another_agent_mid_run_does_not_break_this_one(inputs, monkeypatch):
+    root, file, _ = inputs
+    import mfsm_sim.agent_lab as module
+    key = freeze(root, file, EXAMPLES/"pressure.py")
+    monkeypatch.setattr(module, "fingerprint", lambda: {"files": "edited on disk"})
+    run(root, key)
+    assert compare(root, key)["id"] == key
+
+
+def test_strong_idea_can_still_pass_after_many_attempts(market, monkeypatch):
+    root, file, history = market
+    import mfsm_sim.agent_lab as module
+    key = freeze(root, file, write(file, "idea", HOLD % {"A": .5}), history)
+    run(root, key, history=history)
+    seen = {}
+    monkeypatch.setattr(module, "attempts_like", lambda *a: set(map(str, range(1000))))
+    real = module.family_test
+    monkeypatch.setattr(module, "family_test", lambda *a, **k: seen.update(k) or real(*a, **dict(k, draws=99)))
+    compare(root, key, history)
+    assert 1000/(seen["draws"]+1) <= .1*.1
+
+
+@pytest.mark.parametrize("name", ["us", "india", "crypto"])
+def test_ready_markets_accept_the_template(name):
+    import mfsm_sim.agent_lab as module
+    protocol = EXAMPLES/f"{name}.json"
+    if not (EXAMPLES/parse(protocol.read_bytes())["data"]).exists():
+        pytest.skip("build it with markets.py")
+    module.validate(*[(c, parse(d)) for c, d, *_ in [module.read_idea(protocol, EXAMPLES/"template.py")]][0])
+
+
+def test_template_runs_unchanged(inputs):
+    _, file, _ = inputs
+    from mfsm_sim.agent_lab import explore
+    assert len(explore(file, EXAMPLES/"template.py")["trials"]) == 2
