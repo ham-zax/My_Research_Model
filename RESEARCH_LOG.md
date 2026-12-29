@@ -665,3 +665,13 @@ Take the **three biggest Behavioral World v2 winners** straight onto real histor
   2. Do not spend further attempts on daily/4h BTC perpetual-funding or calendar timing rules; treat a simple monthly-rebalanced `50% BTC / 50% cash` core (`+22.0%/yr`, `0.98` Sharpe in `Entry #032`) as the crypto benchmark.
   3. Next research priorities: (a) pivot to an untouched lab market (`us.json` or `india.json`, 0 recorded attempts) with institutional mechanical-flow hypotheses, or (b) test long-horizon `2013–2026` Bitcoin on-chain miner difficulty capitulation across multiple halving cycles. Revert this commit alone to remove this synthesis note.
 
+
+## Entry #035 — Collecting dated corporate events for ideas big funds cannot use (2026-12-29)
+
+- **Git / goal** — Base `2f65941`. Milestone `feat(data): collect dated corporate events from public sources`. Small accounts may have an advantage in company buyback offers with places reserved for small holders. Testing that needs offer terms with the date each fact became public. No idea was tested and no share price was read. No papers.
+- **Sources** — Indian buybacks from the regulator's public filings (SEBI, 1,413 filings since 2004). S&P 500 changes from Wikipedia's table (414, thin before about 2007, effective dates rather than announcement dates). US company offers from two public Hugging Face copies of the SEC's filings: `alea-institute/kl3m-index-edgar-filings` (index to 14 Feb 2025) and `lfqian/sec-edgar-feed` (full text to Dec 2026). The SEC's own site requires a real contact, so it was not used.
+- **What changed** — One resumable, rate-limited collector, `experiments/agent_lab/collect_events.py`, with tests. It quotes a term or leaves it blank, and keeps small-holder demand only when the printed response rate agrees. Data stays outside Git.
+- **Timing trap** — The small-holder ratio appears in the letter of offer, usually after the record date. It cannot be known when buying to qualify, so only announcement facts may be used for that decision. Events first published after 2026-11-19 are left out.
+- **Status and limits** — Downloads are still running, so counts are not final. Some closing notices are scans or use scrambled fonts and need text recognition. US offers are not yet parsed, and many will be employee option exchanges to discard. Fund closures and shell companies are not collected. Company codes still need matching to prices, including delisted shares.
+- **Checks** — Suite 636 passed, two optional websocket skips.
+- **Next / revert** — Finish downloads, read the scans, parse US offers, then match prices. Revert this commit alone.
