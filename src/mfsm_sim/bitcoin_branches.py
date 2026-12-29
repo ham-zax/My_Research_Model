@@ -11,14 +11,14 @@ from .reality_engine import FrictionConfig
 from .spot_replay import run_spot_replay
 
 
-def retry(u, weights, fee, every=None, start=START):
+def retry(u, weights, fee, every=None, start=START, *, trim_band=None):
     w = np.r_[np.zeros(start-2), weights, 0., 0.]
     schedule = np.zeros(len(w), bool)
     schedule[start-2:-2] = (np.r_[True, np.diff(weights) != 0] if every is None
                              else np.arange(len(weights)) % every == 0)
     return run_spot_replay(u, np.column_stack((w, 1-w)), initial_cash=10000,
                            participation=.01, delay=2, retry_schedule=schedule,
-                           friction=FrictionConfig(fee, 0, 0))
+                           friction=FrictionConfig(fee, 0, 0), trim_band=trim_band)
 
 
 def regimes(close, start):

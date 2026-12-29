@@ -41,8 +41,8 @@ def signals(close, volume, start):
                 stress_exit=np.array(protected))
 
 
-def metrics(u, weights, fee, start, every=None):
-    b = retry(u, weights, fee, every, start)
+def metrics(u, weights, fee, start, every=None, trim_band=None):
+    b = retry(u, weights, fee, every, start, trim_band=trim_band)
     result = measure(b, start)
     r = b.daily_returns[start:]
     result.update(downside=downside(r), peak_weight=float(max(1-b.cash[start:]/b.equity[start:])),
@@ -62,42 +62,45 @@ def match(passive, target):
     return min((lo, hi), key=lambda x: abs(passive(x)["downside"]-target))
 
 
-def window(u, start, calibration=None):
-    from functools import lru_cache
-
+def transition_paths(u, start):
     paths = signals(u.panel.close[:, 0], u.panel.volume[:, 0], start)
     # Post-hoc drift diagnostic. Revisit the same smaller targets at every open.
     paths.update(daily_half=paths["half"], daily_quarter=paths["quarter"])
+    return {name: (w, 1 if name.startswith("daily_") else None, None)
+            for name, w in paths.items()}
+
+
+def window(u, start, calibration=None, paths=transition_paths):
+    from functools import lru_cache
 
     @lru_cache(None)
     def passive(weight, fee=35):
         return metrics(u, np.full(len(u.panel.dates)-start, float(weight)), fee, start, 30)
 
     report = {}
-    for name, weights in paths.items():
-        every = 1 if name.startswith("daily_") else None
-        rule = metrics(u, weights, 35, start, every)
+    for name, (weights, every, band) in paths(u, start).items():
+        rule = metrics(u, weights, 35, start, every, band)
         share = match(passive, rule["downside"])
         row = dict(rule=rule, hindsight_weight=share, hindsight=passive(share))
         if calibration is not None:
             fixed = calibration[name]["hindsight_weight"]
             row.update(fixed_weight=fixed, fixed=passive(fixed),
-                       double_rule=metrics(u, weights, 70, start, every), double_fixed=passive(fixed, 70))
+                       double_rule=metrics(u, weights, 70, start, every, band),
+                       double_fixed=passive(fixed, 70))
         report[name] = row
     return report
 
 
-def study(bars):
+def study(bars, paths=transition_paths):
     u = prepare(bars)
     cut = DATES.index("2018-01-01")
     past = build_spot_universe(DATES[:cut], {"BTC": [b for b in bars if b["date"] < DATES[cut]]})
-    calibration = window(past, DATES.index("2016-01-01"))
-    return dict(calibration=calibration, evaluation=window(u, cut, calibration),
-                full=window(u, START))
+    calibration = window(past, DATES.index("2016-01-01"), paths=paths)
+    return dict(calibration=calibration, evaluation=window(u, cut, calibration, paths),
+                full=window(u, START, paths=paths))
 
 
-if __name__ == "__main__":
-    root = Path("data/bitcoin")
+def read_archive(root):
     archive = root/"stamp.zip"
     with archive.open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() != json.loads(
@@ -106,7 +109,12 @@ if __name__ == "__main__":
     with ZipFile(archive) as z, z.open("btcusd_1-min_data.csv") as f:
         next(f)
         bars, _ = aggregate(f)
-    result = study(bars)
+    return bars
+
+
+if __name__ == "__main__":
+    root = Path("data/bitcoin")
+    result = study(read_archive(root))
     prior = json.loads((root/"branches.json").read_bytes())
     for section, reference in (("full", "retry"), ("evaluation", "restart_2018")):
         for field in ("annual", "drawdown", "sharpe", "trades", "fees"):

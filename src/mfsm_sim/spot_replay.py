@@ -176,12 +176,15 @@ def run_spot_replay(
     exit_limits: ExitLimits | None = None,
     trading_days_per_year: int = 365,
     retry_schedule: np.ndarray | None = None,
+    trim_band: tuple[float, float] | None = None,
 ) -> SpotLedger:
     """Fill close targets at a later open. By default unfilled amounts expire.
 
     For one asset, retry_schedule marks decision closes. Revisit a capacity-
     limited target at subsequent opens until filled or superseded. Fees alone
     do not trigger retries. Missing signal quotes cannot issue new orders.
+    Optional (trigger, destination) trims use settled closing balances at the
+    signal date. They can only sell, and scheduled orders take precedence.
 
     Targets end with an explicit cash column. Capacity in units is bounded by a
     fraction of the prior bar's volume and optional opening depth (zero = halt).
@@ -197,7 +200,12 @@ def run_spot_replay(
         or exit_limits is not None or np.isfinite(universe.settlement).any()
     ):
         raise ValueError("retry schedule requires one unterminated asset and a boolean calendar")
+    if trim_band is not None and (retry_schedule is None or
+                                  not 0 <= trim_band[1] < trim_band[0] <= 1):
+        raise ValueError("trim band needs a retry schedule and a lower destination")
     pending = None
+    trimming = False
+    last_order = -1
     if targets.shape[1] != m + 1 or np.any(targets < 0):
         raise ValueError("require nonnegative spot targets plus cash")
     if not np.isfinite(initial_cash) or initial_cash <= 0 or not 0 < participation <= 1:
@@ -230,12 +238,22 @@ def run_spot_replay(
         if retry_schedule is not None:
             if retry_schedule[signal] and universe.observed[signal, 0]:
                 pending = signal
+                trimming = False
+            elif (trim_band is not None and pending is None and signal >= last_order
+                  and universe.observed[signal, 0]):
+                value = units[signal, 0] * p.close[signal, 0]
+                if value > trim_band[0] * (value + cash[signal]):
+                    pending = signal
+                    trimming = True
             if pending is None:
                 units[t], cash[t] = held, available
                 continue
             signal = pending
+            last_order = t
         rate = rates[t-1]
         weight = targets[signal, :-1] * universe.observed[signal]
+        if trimming:
+            weight[0] = min(trim_band[1], held[0] * price[0] / nav) if nav else 0.
         if exit_limits is not None:
             budget = min(float(weight.sum()), exit_limits.max_invested)
             if weight.sum() > budget:
