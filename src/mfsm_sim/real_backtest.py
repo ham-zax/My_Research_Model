@@ -105,7 +105,10 @@ def compute_metrics(
 
     # Worst 5% of rolling 21-day returns (monthly crash pain).
     if len(r) >= 21:
-        rolling_21 = equity[20:] / np.concatenate(([1.0], equity[:-21])) - 1.0
+        # Keep the window containing bankruptcy, omit windows starting with no capital.
+        starts = np.concatenate(([1.0], equity[:-21]))
+        live = starts > 0
+        rolling_21 = equity[20:][live] / starts[live] - 1.0
         sorted_m = np.sort(rolling_21)
         cvar_monthly_5pct = float(np.mean(sorted_m[:max(1, len(sorted_m) // 20)]))
     else:

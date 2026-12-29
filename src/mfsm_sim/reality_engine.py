@@ -371,6 +371,23 @@ def compute_reality_diagnostics(
     }
 
 
+def trailing_cost_bps(rets: np.ndarray, friction: FrictionConfig) -> np.ndarray:
+    """One-way trading costs based only on returns through each row's close."""
+    t_len, n_assets = rets.shape
+    slip_bps_mat = np.full(rets.shape, friction.base_fee_bps + friction.base_spread_bps, dtype=float)
+    if t_len > 60:
+        from numpy.lib.stride_tricks import sliding_window_view
+        w5 = sliding_window_view(rets, 5, axis=0)      # (t_len - 4, n_assets, 5)
+        w60 = sliding_window_view(rets, 60, axis=0)    # (t_len - 59, n_assets, 60)
+        vol5 = np.std(w5[56:], axis=2)                 # aligns to t = 60 .. t_len - 1
+        vol60 = np.std(w60[1:], axis=2)                # aligns to t = 60 .. t_len - 1
+        ratio = vol5 / np.maximum(1e-6, vol60)
+        panic_mult = 1.0 + friction.panic_slippage_mult * (np.maximum(0.0, ratio - 1.0) ** 1.5)
+        panic_mult = np.minimum(friction.max_panic_multiplier, panic_mult)
+        slip_bps_mat[60:, :n_assets] = friction.base_fee_bps + friction.base_spread_bps * panic_mult
+    return slip_bps_mat
+
+
 def run_realistic_spot_backtest(
     name: str,
     panel: SpotMarketPanel,
@@ -404,21 +421,10 @@ def run_realistic_spot_backtest(
     if extra_cash:
         holding_returns = np.column_stack((holding_returns, np.zeros(t_len)))
 
-    # Precompute causal trailing volatility shock ratio per asset (vectorized for speed)
     n_cols = holding_returns.shape[1]
-    slip_bps_mat = np.full((t_len, n_cols), friction.base_fee_bps + friction.base_spread_bps, dtype=float)
-    if t_len > 60:
-        from numpy.lib.stride_tricks import sliding_window_view
-        w5 = sliding_window_view(rets, 5, axis=0)      # (t_len - 4, n_assets, 5)
-        w60 = sliding_window_view(rets, 60, axis=0)    # (t_len - 59, n_assets, 60)
-        vol5 = np.std(w5[56:], axis=2)                 # aligns to t = 60 .. t_len - 1
-        vol60 = np.std(w60[1:], axis=2)                # aligns to t = 60 .. t_len - 1
-        ratio = vol5 / np.maximum(1e-6, vol60)
-        panic_mult = 1.0 + friction.panic_slippage_mult * (np.maximum(0.0, ratio - 1.0) ** 1.5)
-        panic_mult = np.minimum(friction.max_panic_multiplier, panic_mult)
-        slip_bps_mat[60:, :n_assets] = friction.base_fee_bps + friction.base_spread_bps * panic_mult
+    slip_bps_mat = trailing_cost_bps(rets, friction)
     if extra_cash:
-        slip_bps_mat[:, -1] = 0.0  # Moving into/out of spot cash has no extra cash-leg spread
+        slip_bps_mat = np.column_stack((slip_bps_mat, np.zeros(t_len)))
 
     cash_idx = (n_cols - 1) if extra_cash else cash_col_index
     current_w = np.zeros(n_cols, dtype=float)

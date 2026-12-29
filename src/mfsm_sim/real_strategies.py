@@ -184,6 +184,8 @@ def strategy_dual_momentum_gtaa(
     use_vol_adjusted_rank: bool = True,
     vol_target_annual: float | None = None,
     trading_days_per_year: int = 252,
+    *,
+    observed: np.ndarray | None = None,
 ) -> np.ndarray:
     """Pillar 2: Active Weekly Risk-Managed Dual Momentum (Quantpedia May 2026 / SciBeta 2025).
 
@@ -200,6 +202,10 @@ def strategy_dual_momentum_gtaa(
     raw = np.zeros((t_len, n_cols), dtype=float)
     raw[:, cash_idx] = 1.0
     warmup = max(lookback_days, trend_sma_days, vol_lookback)
+    if observed is not None and (observed.shape != panel.close.shape or observed.dtype != bool):
+        raise ValueError("observed must be a boolean mask aligned with spot bars")
+    if observed is not None and not extra_cash and not observed[:, cash_idx].all():
+        raise ValueError("cash instrument must be continuously available")
     last_target = np.zeros(n_cols, dtype=float)
     last_target[cash_idx] = 1.0
 
@@ -210,6 +216,8 @@ def strategy_dual_momentum_gtaa(
             )
             scored = []
             for idx in risk_idx:
+                if observed is not None and not observed[t - warmup:t + 1, idx].all():
+                    continue
                 mom = float(panel.close[t, idx] / panel.close[t - lookback_days, idx] - 1.0)
                 sma = float(np.mean(panel.close[t - trend_sma_days + 1 : t + 1, idx]))
                 vol = float(np.std(rets[t - vol_lookback + 1 : t + 1, idx], ddof=1))
@@ -223,6 +231,7 @@ def strategy_dual_momentum_gtaa(
             chosen = scored[:top_n]
             target = np.zeros(n_cols, dtype=float)
             slot = 1.0 / top_n
+            target[cash_idx] = (top_n - len(chosen)) * slot
             for _score, idx, trend_ok, ann_vol in chosen:
                 if trend_ok:
                     if vol_target_annual is not None:
@@ -234,9 +243,23 @@ def strategy_dual_momentum_gtaa(
                 else:
                     target[cash_idx] += slot
             last_target = target
+        if observed is not None:
+            # Cancel stale allocations until a new eligible rebalance.
+            lost = ~observed[t]
+            last_target[cash_idx] += last_target[:n_assets][lost].sum()
+            last_target[:n_assets][lost] = 0.
         raw[t] = last_target
 
-    return _stagger_weights(raw, k_days=stagger_days)
+    result = _stagger_weights(raw, k_days=stagger_days)
+    if observed is not None:
+        # A staggered tail cannot resurrect a cancelled target.
+        cancelled = np.zeros(n_assets, dtype=bool)
+        for t in range(t_len):
+            cancelled |= ~observed[t]
+            cancelled &= raw[t, :n_assets] == 0
+            result[t, cash_idx] += result[t, :n_assets][cancelled].sum()
+            result[t, :n_assets][cancelled] = 0.
+    return result
 
 
 def _real_dip_features(

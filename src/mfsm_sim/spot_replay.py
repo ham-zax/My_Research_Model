@@ -1,0 +1,196 @@
+"""Cash-funded replay of unadjusted spot bars. No market-data access."""
+from dataclasses import dataclass
+
+import numpy as np
+
+from .real_backtest import _validate_spot_inputs, compute_metrics
+from .real_data import SpotMarketPanel
+from .reality_engine import FrictionConfig, trailing_cost_bps
+
+
+@dataclass(frozen=True)
+class SpotUniverse:
+    panel: SpotMarketPanel
+    observed: np.ndarray  # A quote exists. Missing quotes are mark-only, never fills.
+    settlement: np.ndarray  # Cash per unit at terminal open, NaN on ordinary days.
+
+
+def build_spot_universe(
+    dates: tuple[str, ...], series: dict[str, list[dict]], *,
+    settlements: dict[str, tuple[str, float]] | None = None,
+) -> SpotUniverse:
+    """Align listing histories to an explicit calendar without a survivors filter.
+
+    Use separate symbols for relistings. A terminal event must be supplied explicitly,
+    including zero recovery for bankruptcy. Never infer a sale from the final bar.
+    """
+    if not series or not dates or any(a >= b for a, b in zip(dates, dates[1:])):
+        raise ValueError("supply symbols and strictly increasing dates")
+    events = settlements or {}
+    if events.keys() - series.keys():
+        raise ValueError("unknown settlement symbol")
+    index = {day: i for i, day in enumerate(dates)}
+    shape = (len(dates), len(series))
+    observed = np.zeros(shape, dtype=bool)
+    settlement = np.full(shape, np.nan)
+    o, h, l, c, volume = np.zeros((5, *shape))
+    for j, (symbol, rows) in enumerate(series.items()):
+        end = len(dates)
+        if symbol in events:
+            day, payout = events[symbol]
+            if day not in index or not np.isfinite(payout) or payout < 0:
+                raise ValueError("invalid settlement")
+            end = index[day]
+            settlement[end, j] = payout
+        for row in rows:
+            i = index.get(row["date"])
+            if i is None or i >= end or observed[i, j]:
+                raise ValueError(f"{symbol}: duplicate, off-calendar or post-settlement quote")
+            values = [float(row[key]) for key in ("open", "high", "low", "close", "volume")]
+            a, b, low, close, v = values
+            if not (np.isfinite(values).all() and v >= 0 and
+                    0 < low <= min(a, close) <= max(a, close) <= b):
+                raise ValueError(f"{symbol}: invalid spot bar")
+            o[i, j], h[i, j], l[i, j], c[i, j], volume[i, j] = values
+            observed[i, j] = True
+        # Prelisting placeholders are never eligible. Gaps retain the last mark.
+        mark = 1.
+        for i in range(len(dates)):
+            if observed[i, j]:
+                mark = c[i, j]
+            else:
+                o[i, j] = h[i, j] = l[i, j] = c[i, j] = mark
+    panel = SpotMarketPanel("spot", tuple(series), dates, c, c.copy(), o, h, l, volume)
+    return SpotUniverse(panel, observed, settlement)
+
+
+@dataclass(frozen=True)
+class SpotLedger:
+    dates: tuple[str, ...]
+    initial_cash: float
+    requested: np.ndarray  # signed units at the scheduled open
+    fills: np.ndarray
+    fees: np.ndarray       # per-asset commission plus spread, in cash
+    units: np.ndarray      # end-of-day balances
+    cash: np.ndarray
+    equity: np.ndarray     # absolute cash value
+    stale_value: np.ndarray
+    daily_returns: np.ndarray
+    metrics: dict
+
+    def execution_summary(self, start: int = 0) -> dict:
+        """Count materially unfilled orders, including buys clipped to fund fees."""
+        requested, filled = self.requested[start:], self.fills[start:]
+        missing = ~np.isclose(requested, filled, rtol=1e-10, atol=0)
+        return {
+            "costs": float(self.fees[start:].sum()),
+            "failed_exits": int(np.sum(missing & (requested < 0) & (filled == 0))),
+            "partial_fills": int(np.sum(missing & (filled != 0))),
+        }
+
+
+def reconcile(universe: SpotUniverse, book: SpotLedger) -> None:
+    """Rebuild each balance from receipts independently of the execution loop."""
+    panel = universe.panel
+    terminal = np.isfinite(universe.settlement)
+    before = np.vstack((np.zeros(panel.n_assets), book.units[:-1]))
+    retired = np.where(terminal, before, 0.)
+    payout = (retired * np.nan_to_num(universe.settlement)).sum(axis=1)
+    trade_debits = (book.fills * panel.open + book.fees).sum(axis=1)
+    cash = book.initial_cash + np.cumsum(payout - trade_debits)
+    units = np.cumsum(book.fills - retired, axis=0)
+    equity = cash + (units * panel.close).sum(axis=1)
+    for label, actual, expected in (
+        ("cash", book.cash, cash), ("units", book.units, units), ("equity", book.equity, equity),
+        ("compounded wealth", book.equity, book.initial_cash * np.cumprod(1 + book.daily_returns)),
+    ):
+        if (not np.isfinite(actual).all() or np.any(actual < 0)
+                or not np.allclose(actual, expected, rtol=1e-10, atol=1e-9)):
+            raise ValueError(f"unreconciled {label}")
+    if (np.any(book.fees < 0) or np.any(book.fills[~universe.observed] != 0)
+            or np.any(book.fills * book.requested < 0)
+            or np.any(abs(book.fills) > abs(book.requested) + 1e-12)):
+        raise ValueError("invalid execution receipt")
+
+
+def run_spot_replay(
+    universe: SpotUniverse, targets: np.ndarray, *, initial_cash: float,
+    participation: float, delay: int = 1, open_depth: np.ndarray | None = None,
+    friction: FrictionConfig = FrictionConfig(),
+) -> SpotLedger:
+    """Fill close targets at a later open. Unfilled amounts expire at that open.
+
+    Targets end with an explicit cash column. Capacity in units is bounded by a
+    fraction of the prior bar's volume and optional opening depth (zero = halt).
+    Missing quotes freeze inventory. Supply explicit settlements for permanent loss.
+    """
+    p = universe.panel
+    _validate_spot_inputs("replay", p, targets, None)
+    n, m = p.close.shape
+    if targets.shape[1] != m + 1 or np.any(targets < 0):
+        raise ValueError("require nonnegative spot targets plus cash")
+    if not np.isfinite(initial_cash) or initial_cash <= 0 or not 0 < participation <= 1:
+        raise ValueError("invalid starting cash or participation")
+    if not isinstance(delay, int) or delay < 1 or friction.execution_mode != "next_open":
+        raise ValueError("require a positive whole number of opens after the signal")
+    if open_depth is not None and (open_depth.shape != p.close.shape
+                                   or not np.isfinite(open_depth).all() or np.any(open_depth < 0)):
+        raise ValueError("opening depth must be aligned, finite and nonnegative")
+    returns = p.returns()
+    returns[1:][~(universe.observed[1:] & universe.observed[:-1])] = 0.
+    rates = trailing_cost_bps(returns, friction) / 10_000
+    if np.any(rates >= 1):
+        raise ValueError("costs must leave positive proceeds")
+    requested, fills, fees, units = np.zeros((4, n, m))
+    cash = np.full(n, initial_cash, dtype=float)
+    turnover = np.zeros(n)
+    for t in range(1, n):
+        held = units[t-1].copy()
+        terminal = np.isfinite(universe.settlement[t])
+        available = cash[t-1] + held[terminal] @ universe.settlement[t, terminal]
+        held[terminal] = 0.
+        if t < delay:
+            units[t], cash[t] = held, available
+            continue
+        price = p.open[t]
+        nav = available + held @ price
+        signal = t - delay
+        weight = targets[signal, :-1] * universe.observed[signal]
+        change = weight * nav - held * price
+        # Suppress floating-point dust on unchanged targets. An exit always
+        # submits the exact outstanding units, even for tiny residual holdings.
+        change[abs(change) <= 8 * np.finfo(float).eps * nav] = 0.
+        requested[t] = np.where(weight == 0, -held, change / price)
+        capacity = participation * p.volume[t-1] * universe.observed[t]
+        if open_depth is not None:
+            capacity = np.minimum(capacity, open_depth[t])
+        order = np.clip(requested[t], -capacity, capacity)
+        rate = rates[t-1]
+        # Only realized sales can finance buys. Scale buys together to avoid
+        # making the result depend on the order of symbols in the panel.
+        sells = np.maximum(-order, 0.)
+        buys = np.maximum(order, 0.)
+        available += sells @ (price * (1 - rate))
+        needed = buys @ (price * (1 + rate))
+        if needed > available:
+            buys *= available / needed
+        fills[t] = buys - sells
+        fees[t] = abs(fills[t]) * price * rate
+        units[t] = held + fills[t]
+        cash[t] = max(0., available - needed)
+        if nav > 0:
+            turnover[t] = abs(fills[t]) @ price / nav
+
+    equity = cash + (units * p.close).sum(axis=1)
+    daily = np.zeros(n)
+    alive = equity[:-1] > 0
+    daily[1:][alive] = equity[1:][alive] / equity[:-1][alive] - 1
+    reserve = np.divide(cash, equity, out=np.zeros(n), where=equity > 0)
+    metrics = compute_metrics(p.dates[1:], daily[1:], turnover[1:], reserve[1:], 365)
+    stale = (units * p.close * ~universe.observed).sum(axis=1)
+    metrics["stale_end_value"] = float(stale[-1])
+    book = SpotLedger(p.dates, initial_cash, requested, fills, fees, units, cash, equity,
+                      stale, daily, metrics)
+    reconcile(universe, book)
+    metrics.update(book.execution_summary())
+    return book
