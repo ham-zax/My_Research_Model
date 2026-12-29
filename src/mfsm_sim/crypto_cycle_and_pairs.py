@@ -118,6 +118,23 @@ def _drift_weights_one_day(prev_w: np.ndarray, day_asset_rets: np.ndarray) -> np
 # Part A: Slow-In / Fast-Exit Spot Crypto Cycle Harvester + Parabolic Euphoria
 # ---------------------------------------------------------------------------
 
+def cycle_eligibility(panel: SpotMarketPanel, cfg: CryptoCycleConfig) -> np.ndarray:
+    """Require actual closes for every indicator, including the first return's base."""
+    history = max(cfg.mom_lookback + 1, cfg.vol_lookback + 1, cfg.trend_sma_days, 14)
+    seen = panel.observed
+    if seen is None:
+        seen = np.ones(panel.close.shape, dtype=bool)
+    if seen.shape != panel.close.shape or seen.dtype != bool:
+        raise ValueError("observed must be a boolean mask aligned to the panel")
+    days = np.arange(panel.n_days)[:, None]
+    age = days - np.maximum.accumulate(np.where(seen, -1, days), axis=0)
+    eligible = age >= history
+    if cfg.use_btc_canary:
+        btc = panel.idx("BTCUSDT") if "BTCUSDT" in panel.symbols else 0
+        eligible &= (age[:, btc] >= max(61, cfg.btc_canary_sma))[:, None]
+    return eligible
+
+
 def _run_single_tranche_crypto_cycle(
     panel: SpotMarketPanel,
     daily_funding: np.ndarray | None,
@@ -142,7 +159,8 @@ def _run_single_tranche_crypto_cycle(
     weights = np.zeros((t_len, n_cols), dtype=float)
     weights[:, cash_idx] = 1.0
 
-    warmup = max(cfg.mom_lookback, cfg.trend_sma_days, cfg.btc_canary_sma, 90)
+    eligible = cycle_eligibility(panel, cfg)
+    warmup = max(cfg.mom_lookback, cfg.trend_sma_days, cfg.vol_lookback, cfg.btc_canary_sma, 90)
     cur_w = np.zeros(n_cols, dtype=float)
     cur_w[cash_idx] = 1.0
     eff_offset = offset % cfg.rebalance_every
@@ -158,6 +176,13 @@ def _run_single_tranche_crypto_cycle(
 
     for t in range(warmup, t_len):
         cur_w = _drift_weights_one_day(cur_w, rets[t])
+        valid = eligible[t]
+        if not valid.all():
+            # Orders to exit missing names can still fail in the execution ledger.
+            cur_w[cash_idx] += cur_w[:n_assets][~valid].sum()
+            cur_w[:n_assets][~valid] = 0.
+            held_set.intersection_update(np.flatnonzero(valid))
+            euphoria_latched[~valid] = False
 
         if cfg.fast_exit_sma_mult > 0.0:
             for j in list(held_set):
@@ -169,7 +194,7 @@ def _run_single_tranche_crypto_cycle(
                     stats["fast_daily_exits"] += 1
 
         if cfg.use_euphoria_exit:
-            for j in range(n_assets):
+            for j in np.flatnonzero(valid):
                 sma = float(np.mean(panel.close[t - cfg.trend_sma_days + 1 : t + 1, j]))
                 stretch = float(panel.close[t, j] / max(1e-9, sma) - 1.0)
                 peak14 = float(np.max(panel.close[t - 13 : t + 1, j]))
@@ -204,7 +229,7 @@ def _run_single_tranche_crypto_cycle(
         if (t - warmup - eff_offset) % cfg.rebalance_every == 0:
             stats["rebalance_checks"] += 1
             scored = []
-            for j in range(n_assets):
+            for j in np.flatnonzero(valid):
                 mom = float(panel.close[t, j] / panel.close[t - cfg.mom_lookback, j] - 1.0)
                 sma = float(np.mean(panel.close[t - cfg.trend_sma_days + 1 : t + 1, j]))
                 vol = float(np.std(rets[t - cfg.vol_lookback + 1 : t + 1, j], ddof=1))
@@ -237,13 +262,6 @@ def _run_single_tranche_crypto_cycle(
                 desired[j] = slot * alloc
             desired[cash_idx] = max(0.0, 1.0 - float(np.sum(desired[:n_assets])))
 
-            if btc_winter:
-                risk_sum = float(np.sum(desired[:n_assets]))
-                if risk_sum > cfg.btc_winter_cap:
-                    scale = cfg.btc_winter_cap / max(1e-9, risk_sum)
-                    desired[:n_assets] *= scale
-                    desired[cash_idx] = 1.0 - float(np.sum(desired[:n_assets]))
-
             new_set = {j for j in range(n_assets) if desired[j] > 1e-4}
             l1_change = float(np.sum(np.abs(desired - cur_w)))
             if l1_change >= cfg.weight_deadband or new_set != held_set:
@@ -252,6 +270,13 @@ def _run_single_tranche_crypto_cycle(
             else:
                 stats["deadband_skips"] += 1
 
+        # Safety overrides the schedule, drift and no-trade band every close.
+        risk_sum = float(cur_w[:n_assets].sum())
+        if btc_winter and risk_sum > cfg.btc_winter_cap:
+            cur_w[:n_assets] *= cfg.btc_winter_cap / risk_sum
+            cur_w[cash_idx] = 1.0 - cfg.btc_winter_cap
+            if cfg.btc_winter_cap == 0:
+                held_set.clear()
         cur_w = np.maximum(0.0, cur_w)
         s = float(np.sum(cur_w))
         weights[t] = cur_w / s if s > 1e-12 else weights[t]

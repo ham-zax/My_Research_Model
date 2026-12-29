@@ -43,6 +43,7 @@ class SpotMarketPanel:
     low: np.ndarray          # Low (T, N)
     volume: np.ndarray       # Share/coin volume (T, N)
     taker_buy_volume: np.ndarray | None = None  # Exact spot buy volume (Binance Spot)
+    observed: np.ndarray | None = None  # False for placeholders and frozen marks
 
     @property
     def n_days(self) -> int:

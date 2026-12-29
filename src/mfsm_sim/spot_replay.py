@@ -32,6 +32,7 @@ def build_spot_universe(
     index = {day: i for i, day in enumerate(dates)}
     shape = (len(dates), len(series))
     observed = np.zeros(shape, dtype=bool)
+    taker = np.full(shape, np.nan)
     settlement = np.full(shape, np.nan)
     o, h, l, c, volume = np.zeros((5, *shape))
     for j, (symbol, rows) in enumerate(series.items()):
@@ -52,6 +53,10 @@ def build_spot_universe(
                     0 < low <= min(a, close) <= max(a, close) <= b):
                 raise ValueError(f"{symbol}: invalid spot bar")
             o[i, j], h[i, j], l[i, j], c[i, j], volume[i, j] = values
+            if "taker_buy_volume" in row:
+                taker[i, j] = float(row["taker_buy_volume"])
+                if not 0 <= taker[i, j] <= v:
+                    raise ValueError("taker buy volume outside total spot volume")
             observed[i, j] = True
         # Prelisting placeholders are never eligible. Gaps retain the last mark.
         mark = 1.
@@ -60,7 +65,14 @@ def build_spot_universe(
                 mark = c[i, j]
             else:
                 o[i, j] = h[i, j] = l[i, j] = c[i, j] = mark
-    panel = SpotMarketPanel("spot", tuple(series), dates, c, c.copy(), o, h, l, volume)
+    if np.isfinite(taker).any():
+        if not np.isfinite(taker[observed]).all():
+            raise ValueError("incomplete spot taker volume")
+        taker[~observed] = 0.
+    else:
+        taker = None
+    panel = SpotMarketPanel("spot", tuple(series), dates, c, c.copy(), o, h, l, volume,
+                            taker_buy_volume=taker, observed=observed)
     return SpotUniverse(panel, observed, settlement)
 
 
@@ -113,10 +125,30 @@ def reconcile(universe: SpotUniverse, book: SpotLedger) -> None:
         raise ValueError("invalid execution receipt")
 
 
+@dataclass(frozen=True)
+class ExitLimits:
+    """Target one day's exit capacity after a volume shock, with a portfolio cash reserve."""
+    window: int = 20
+    surviving_volume: float = .10
+    max_invested: float = .80
+
+    def unit_limits(self, volume: np.ndarray, participation: float) -> np.ndarray:
+        if not (0 < self.surviving_volume <= 1 and 0 <= self.max_invested <= 1
+                and isinstance(self.window, int) and self.window > 0):
+            raise ValueError("invalid stress limits")
+        result = np.zeros_like(volume, dtype=float)
+        if self.window <= len(volume):
+            windows = np.lib.stride_tricks.sliding_window_view(volume, self.window, axis=0)
+            normal = np.median(windows, axis=-1)
+            result[self.window-1:] = np.minimum(volume[self.window-1:], normal)
+        return result * participation * self.surviving_volume
+
+
 def run_spot_replay(
     universe: SpotUniverse, targets: np.ndarray, *, initial_cash: float,
     participation: float, delay: int = 1, open_depth: np.ndarray | None = None,
     friction: FrictionConfig = FrictionConfig(),
+    exit_limits: ExitLimits | None = None,
 ) -> SpotLedger:
     """Fill close targets at a later open. Unfilled amounts expire at that open.
 
@@ -139,6 +171,7 @@ def run_spot_replay(
     returns = p.returns()
     returns[1:][~(universe.observed[1:] & universe.observed[:-1])] = 0.
     rates = trailing_cost_bps(returns, friction) / 10_000
+    limits = exit_limits.unit_limits(p.volume, participation) if exit_limits else None
     if np.any(rates >= 1):
         raise ValueError("costs must leave positive proceeds")
     requested, fills, fees, units = np.zeros((4, n, m))
@@ -155,7 +188,21 @@ def run_spot_replay(
         price = p.open[t]
         nav = available + held @ price
         signal = t - delay
+        rate = rates[t-1]
         weight = targets[signal, :-1] * universe.observed[signal]
+        if exit_limits is not None:
+            budget = min(float(weight.sum()), exit_limits.max_invested)
+            if weight.sum() > budget:
+                weight *= budget / weight.sum()
+            if nav > 0:
+                weight = np.minimum(weight, limits[signal] * price / nav)
+                # Selling down to a cap also reduces wealth by the sale fee.
+                # Allow for that loss, including the cost of the extra sale.
+                sell_value = np.maximum(held * price - weight * nav, 0.)
+                retained = held @ price - sell_value.sum()
+                excess = retained - budget * (nav - sell_value @ rate)
+                if excess > 0 and retained > 0:
+                    weight *= max(0., 1 - excess / (retained * (1 - budget * rate.max())))
         change = weight * nav - held * price
         # Suppress floating-point dust on unchanged targets. An exit always
         # submits the exact outstanding units, even for tiny residual holdings.
@@ -165,12 +212,19 @@ def run_spot_replay(
         if open_depth is not None:
             capacity = np.minimum(capacity, open_depth[t])
         order = np.clip(requested[t], -capacity, capacity)
-        rate = rates[t-1]
         # Only realized sales can finance buys. Scale buys together to avoid
         # making the result depend on the order of symbols in the panel.
         sells = np.maximum(-order, 0.)
         buys = np.maximum(order, 0.)
         available += sells @ (price * (1 - rate))
+        if exit_limits is not None:
+            # After actual sales, even blocked holdings consume risk capacity.
+            # Enforce invested + purchases <= budget * (wealth - purchase costs).
+            invested = (held - sells) @ price
+            room = max(0., budget * (available + invested) - invested)
+            debit = buys @ (price * (1 + budget * rate))
+            if debit > room:
+                buys *= room / debit
         needed = buys @ (price * (1 + rate))
         if needed > available:
             buys *= available / needed

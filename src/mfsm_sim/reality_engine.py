@@ -88,6 +88,7 @@ def slice_panel_from_date(
         high=panel.high[sl].copy(),
         low=panel.low[sl].copy(),
         volume=panel.volume[sl].copy(),
+        observed=panel.observed[sl].copy() if panel.observed is not None else None,
         taker_buy_volume=(
             panel.taker_buy_volume[sl].copy() if panel.taker_buy_volume is not None else None
         ),
